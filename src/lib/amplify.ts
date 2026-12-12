@@ -28,6 +28,19 @@ export function getDataClient() {
   return cachedClient;
 }
 
+/**
+ * Returns the signed Cognito ID token (which includes name and email claims)
+ * for mutations whose AppSync resolvers derive checkedInBy strictly from token claims.
+ */
+export async function getIdToken(): Promise<string> {
+  const session = await fetchAuthSession();
+  const idToken = session.tokens?.idToken?.toString();
+  if (!idToken) {
+    throw new Error('Your session has expired. Sign in again.');
+  }
+  return idToken;
+}
+
 export async function loadUserProfile(): Promise<UserProfile | null> {
   try {
     const user = await getCurrentUser();

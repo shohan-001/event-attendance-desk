@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState, type FormEvent } from 'react';
-import { getDataClient } from '../lib/amplify';
+import { getDataClient, getIdToken } from '../lib/amplify';
 import { normalizeStudentNumber } from '../lib/normalize';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Toast } from './Toast';
@@ -120,13 +120,13 @@ export function CheckInScreen({
 
     try {
       const client = getDataClient();
+      const idToken = await getIdToken();
       const res = await client.mutations.checkInAttendee(
         {
           eventId,
           studentNumber: attendee.studentNumber,
-          volunteerName,
         },
-        { authMode: 'userPool' }
+        { authMode: 'userPool', authToken: idToken }
       );
 
       if (res.errors && res.errors.length > 0) {
@@ -253,6 +253,7 @@ export function CheckInScreen({
 
     try {
       const client = getDataClient();
+      const idToken = await getIdToken();
       const normalizedId = normalizeStudentNumber(walkInStudentNumber);
       const res = await client.mutations.addWalkIn(
         {
@@ -261,9 +262,8 @@ export function CheckInScreen({
           studentNumber: normalizedId || undefined,
           foodPreference: walkInFood.trim() || undefined,
           gender: walkInGender.trim() || undefined,
-          volunteerName,
         },
-        { authMode: 'userPool' }
+        { authMode: 'userPool', authToken: idToken }
       );
 
       if (res.errors && res.errors.length > 0) {

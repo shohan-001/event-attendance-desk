@@ -9,13 +9,9 @@ export function request(ctx) {
   }
 
   const claims = (ctx.identity && ctx.identity.claims) || {};
-  const rawArgName = (ctx.args.volunteerName || '').trim();
-  const safeArgName =
-    rawArgName.length > 80 ? rawArgName.slice(0, 80) : rawArgName;
   const volunteer =
     claims.name ||
     claims.email ||
-    safeArgName ||
     (ctx.identity && ctx.identity.username) ||
     'Volunteer';
   const now = util.time.nowISO8601();
