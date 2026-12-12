@@ -104,6 +104,7 @@ function EventWorkspace({
         {tab === 'checkin' && (
           <CheckInScreen
             eventId={event.id}
+            volunteerName={profile.displayName}
             attendees={attendees}
             loading={loading}
             error={error}

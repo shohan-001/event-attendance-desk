@@ -9,6 +9,7 @@ import type {
 
 interface CheckInScreenProps {
   eventId: string;
+  volunteerName: string;
   attendees: AttendeeRecord[];
   loading: boolean;
   error: string | null;
@@ -27,6 +28,7 @@ function formatCheckInTime(iso: string | null | undefined): string {
 
 export function CheckInScreen({
   eventId,
+  volunteerName,
   attendees,
   loading,
   error,
@@ -89,6 +91,7 @@ export function CheckInScreen({
         {
           eventId,
           studentNumber: attendee.studentNumber,
+          volunteerName,
         },
         { authMode: 'userPool' }
       );
@@ -203,6 +206,7 @@ export function CheckInScreen({
           studentNumber: normalizedId || undefined,
           foodPreference: walkInFood.trim() || undefined,
           gender: walkInGender.trim() || undefined,
+          volunteerName,
         },
         { authMode: 'userPool' }
       );
