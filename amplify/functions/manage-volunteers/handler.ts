@@ -23,8 +23,9 @@ interface AppSyncIdentity {
 }
 
 interface AppSyncEvent {
-  info: {
-    fieldName: string;
+  fieldName?: string;
+  info?: {
+    fieldName?: string;
   };
   arguments: Record<string, unknown>;
   identity?: AppSyncIdentity;
@@ -322,8 +323,9 @@ async function handleResetVolunteerPassword(
 export const handler = async (event: AppSyncEvent) => {
   const caller = assertAdmin(event.identity);
   const userPoolId = getUserPoolId();
+  const fieldName = event.fieldName ?? event.info?.fieldName ?? '';
 
-  switch (event.info.fieldName) {
+  switch (fieldName) {
     case 'listVolunteers':
       return handleListVolunteers(userPoolId);
     case 'createVolunteer':
@@ -333,6 +335,6 @@ export const handler = async (event: AppSyncEvent) => {
     case 'resetVolunteerPassword':
       return handleResetVolunteerPassword(userPoolId, event.arguments);
     default:
-      throw new Error(`Unknown operation: ${event.info.fieldName}`);
+      throw new Error(`Unknown operation: ${fieldName}`);
   }
 };
