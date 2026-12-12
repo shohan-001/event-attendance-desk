@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+dist-ssr/
+
+# Amplify Gen 2 local / generated artifacts
+.amplify/
+amplify_outputs.json
+amplifyconfiguration.json
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Real event sheets (privacy: never commit spreadsheets)
+*.csv
+*.xlsx
+*.xls
+!sample/sample-registrations.csv
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db

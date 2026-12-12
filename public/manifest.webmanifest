@@ -1,0 +1,17 @@
+{
+  "name": "Event Attendance Desk",
+  "short_name": "Attendance",
+  "description": "Multi-volunteer event check-in tool",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#0f4c81",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,137 @@
+import { type ClientSchema, a, defineData } from '@aws-amplify/backend';
+
+const schema = a.schema({
+  Event: a
+    .model({
+      name: a.string().required(),
+      date: a.date().required(),
+      originalHeaders: a.string().array(),
+      attendees: a.hasMany('Attendee', 'eventId'),
+    })
+    .authorization((allow) => [
+      allow.group('Admin'),
+      allow.group('Volunteer').to(['read']),
+    ]),
+
+  Attendee: a
+    .model({
+      eventId: a.id().required(),
+      studentNumber: a.string().required(),
+      name: a.string().required(),
+      gender: a.string(),
+      rsvp: a.string(),
+      rsvpOriginal: a.string(),
+      foodPreference: a.string(),
+      present: a.boolean().required().default(false),
+      checkedInAt: a.datetime(),
+      checkedInBy: a.string(),
+      walkIn: a.boolean().required().default(false),
+      event: a.belongsTo('Event', 'eventId'),
+    })
+    .identifier(['eventId', 'studentNumber'])
+    .authorization((allow) => [
+      allow.group('Admin'),
+      allow.group('Volunteer').to(['read']),
+    ]),
+
+  /**
+   * Admin-only personal contact info and raw imported row.
+   * Keyed 1:1 with Attendee by (eventId, studentNumber).
+   * Volunteers have zero access to this model.
+   */
+  AttendeeContact: a
+    .model({
+      eventId: a.id().required(),
+      studentNumber: a.string().required(),
+      email: a.string(),
+      phone: a.string(),
+      originalRow: a.json(),
+    })
+    .identifier(['eventId', 'studentNumber'])
+    .authorization((allow) => [allow.group('Admin')]),
+
+  /**
+   * Atomic conditional check-in.
+   * Requires attribute_exists(eventId) and present != true.
+   */
+  checkInAttendee: a
+    .mutation()
+    .arguments({
+      eventId: a.id().required(),
+      studentNumber: a.string().required(),
+    })
+    .returns(a.ref('Attendee'))
+    .authorization((allow) => [allow.groups(['Admin', 'Volunteer'])])
+    .handler(
+      a.handler.custom({
+        dataSource: a.ref('Attendee'),
+        entry: './resolvers/checkInAttendee.js',
+      })
+    ),
+
+  /**
+   * Conditional undo check-in.
+   * Resets only present, checkedInAt, and checkedInBy.
+   */
+  undoCheckIn: a
+    .mutation()
+    .arguments({
+      eventId: a.id().required(),
+      studentNumber: a.string().required(),
+    })
+    .returns(a.ref('Attendee'))
+    .authorization((allow) => [allow.groups(['Admin', 'Volunteer'])])
+    .handler(
+      a.handler.custom({
+        dataSource: a.ref('Attendee'),
+        entry: './resolvers/undoCheckIn.js',
+      })
+    ),
+
+  /**
+   * Conditional walk-in creation.
+   * Prevents overwriting existing attendees and writes model metadata.
+   */
+  addWalkIn: a
+    .mutation()
+    .arguments({
+      eventId: a.id().required(),
+      name: a.string().required(),
+      studentNumber: a.string(),
+      foodPreference: a.string(),
+      gender: a.string(),
+    })
+    .returns(a.ref('Attendee'))
+    .authorization((allow) => [allow.groups(['Admin', 'Volunteer'])])
+    .handler(
+      a.handler.custom({
+        dataSource: a.ref('Attendee'),
+        entry: './resolvers/addWalkIn.js',
+      })
+    ),
+
+  /**
+   * Real-time subscription for custom volunteer mutations, filtered server-side by eventId.
+   */
+  onAttendeeActivity: a
+    .subscription()
+    .for([a.ref('checkInAttendee'), a.ref('undoCheckIn'), a.ref('addWalkIn')])
+    .arguments({
+      eventId: a.id().required(),
+    })
+    .authorization((allow) => [allow.groups(['Admin', 'Volunteer'])])
+    .handler(
+      a.handler.custom({
+        entry: './resolvers/onAttendeeActivity.js',
+      })
+    ),
+});
+
+export type Schema = ClientSchema<typeof schema>;
+
+export const data = defineData({
+  schema,
+  authorizationModes: {
+    defaultAuthorizationMode: 'userPool',
+  },
+});

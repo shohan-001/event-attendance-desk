@@ -1,0 +1,9 @@
+Timestamp,Full Name,Student Number,Email Address,Phone Number,Gender,Will you attend?,Food Preference,Column 2
+2026-10-01 09:12:00,Asha Perera,cs2024001,asha.example@test.invalid,0770000001,Female,"Yes, I confirm my attendance.",Vegetarian,
+2026-10-01 09:15:00,Kasun Silva,  CS2024002 ,kasun.example@test.invalid,0770000002,Male,Yes,Non-Veg,yes
+,Nimal Fernando,,nimal.example@test.invalid,0770000003,Male,Y,Vegan,
+2026-10-01 09:20:00,Dinithi Jayawardena,CS2024004,dinithi.example@test.invalid,0770000004,Female,No - have an exam,Halal,
+2026-10-01 09:22:00,Ravindu Bandara,CS2024005,ravindu.example@test.invalid,0770000005,Non-binary,,Gluten-free,
+2026-10-01 09:25:00,=SUM(A1:A5) Formula Name,CS2024006,formula.example@test.invalid,+9477000006,Prefer not to say,Maybe,Vegetarian,
+2026-10-01 09:30:00,Asha Perera,CS2024001,asha.dup@test.invalid,0770000009,Female,Yes,Vegetarian,
+Total,,7,,,,,,
