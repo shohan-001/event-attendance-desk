@@ -1,4 +1,5 @@
 import { type ClientSchema, a, defineData } from '@aws-amplify/backend';
+import { manageVolunteers } from '../functions/manage-volunteers/resource';
 
 const schema = a.schema({
   Event: a
@@ -127,6 +128,66 @@ const schema = a.schema({
         entry: './resolvers/onAttendeeActivity.js',
       })
     ),
+
+  /**
+   * Admin-only volunteer account management (backed by Cognito Lambda).
+   */
+  VolunteerAccount: a.customType({
+    username: a.string().required(),
+    email: a.string().required(),
+    name: a.string(),
+    role: a.string().required(),
+    status: a.string().required(),
+    enabled: a.boolean().required(),
+    createdAt: a.string(),
+  }),
+
+  CreateVolunteerResult: a.customType({
+    account: a.ref('VolunteerAccount').required(),
+    temporaryPassword: a.string().required(),
+  }),
+
+  ResetVolunteerPasswordResult: a.customType({
+    username: a.string().required(),
+    mode: a.string().required(),
+    temporaryPassword: a.string(),
+  }),
+
+  listVolunteers: a
+    .query()
+    .returns(a.ref('VolunteerAccount').array())
+    .authorization((allow) => [allow.group('Admin')])
+    .handler(a.handler.function(manageVolunteers)),
+
+  createVolunteer: a
+    .mutation()
+    .arguments({
+      email: a.string().required(),
+      name: a.string(),
+      role: a.string(),
+    })
+    .returns(a.ref('CreateVolunteerResult'))
+    .authorization((allow) => [allow.group('Admin')])
+    .handler(a.handler.function(manageVolunteers)),
+
+  setVolunteerEnabled: a
+    .mutation()
+    .arguments({
+      username: a.string().required(),
+      enabled: a.boolean().required(),
+    })
+    .returns(a.ref('VolunteerAccount'))
+    .authorization((allow) => [allow.group('Admin')])
+    .handler(a.handler.function(manageVolunteers)),
+
+  resetVolunteerPassword: a
+    .mutation()
+    .arguments({
+      username: a.string().required(),
+    })
+    .returns(a.ref('ResetVolunteerPasswordResult'))
+    .authorization((allow) => [allow.group('Admin')])
+    .handler(a.handler.function(manageVolunteers)),
 });
 
 export type Schema = ClientSchema<typeof schema>;

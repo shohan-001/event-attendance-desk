@@ -293,6 +293,47 @@ async function main() {
     'Volunteer addWalkIn normalized ID and wrote createdAt/updatedAt'
   );
 
+  // 7. Volunteer cannot call Admin-only volunteer-management functions
+  const listVolRes = await graphqlRequest(
+    url,
+    vol1Token,
+    `query { listVolunteers { username email role enabled } }`
+  );
+  assert(
+    Boolean(listVolRes.errors?.length),
+    `Volunteer listVolunteers rejected by API: "${listVolRes.errors?.[0]?.message}"`
+  );
+
+  const createVolRes = await graphqlRequest(
+    url,
+    vol1Token,
+    `mutation { createVolunteer(email: "unauth.test@example.invalid", name: "Blocked", role: "Volunteer") { temporaryPassword } }`
+  );
+  assert(
+    Boolean(createVolRes.errors?.length),
+    `Volunteer createVolunteer rejected by API: "${createVolRes.errors?.[0]?.message}"`
+  );
+
+  const disableVolRes = await graphqlRequest(
+    url,
+    vol1Token,
+    `mutation { setVolunteerEnabled(username: "someone", enabled: false) { username } }`
+  );
+  assert(
+    Boolean(disableVolRes.errors?.length),
+    `Volunteer setVolunteerEnabled rejected by API: "${disableVolRes.errors?.[0]?.message}"`
+  );
+
+  const resetVolRes = await graphqlRequest(
+    url,
+    vol1Token,
+    `mutation { resetVolunteerPassword(username: "someone") { username mode } }`
+  );
+  assert(
+    Boolean(resetVolRes.errors?.length),
+    `Volunteer resetVolunteerPassword rejected by API: "${resetVolRes.errors?.[0]?.message}"`
+  );
+
   // Clean up test records as Admin
   await graphqlRequest(
     url,

@@ -2,13 +2,16 @@ import { useMemo } from 'react';
 import {
   normalizeFoodCategory,
   normalizeGenderCategory,
-} from '../lib/spreadsheet';
+} from '../lib/normalize';
 import type { ActiveDrilldownFilter, AttendeeRecord } from '../types/models';
 
 interface SummaryScreenProps {
   attendees: AttendeeRecord[];
   loading: boolean;
+  isAdmin?: boolean;
   onDrilldown: (filter: ActiveDrilldownFilter) => void;
+  onGoToCheckIn?: () => void;
+  onGoToImport?: () => void;
 }
 
 interface BucketRow {
@@ -20,7 +23,10 @@ interface BucketRow {
 export function SummaryScreen({
   attendees,
   loading,
+  isAdmin = false,
   onDrilldown,
+  onGoToCheckIn,
+  onGoToImport,
 }: SummaryScreenProps) {
   const stats = useMemo(() => {
     const registered = attendees.filter((a) => !a.walkIn);
@@ -69,11 +75,17 @@ export function SummaryScreen({
         return b.registered - a.registered || a.label.localeCompare(b.label);
       });
 
+    const presentPct =
+      attendees.length > 0
+        ? Math.round((present.length / attendees.length) * 100)
+        : 0;
+
     return {
       registeredCount: registered.length,
       walkInsCount: walkIns.length,
       presentCount: present.length,
       notArrivedCount: notArrived.length,
+      presentPct,
       rsvpYesCount: rsvpYes.length,
       rsvpNoCount: rsvpNo.length,
       rsvpNoReplyCount: rsvpNoReply.length,
@@ -84,13 +96,38 @@ export function SummaryScreen({
   }, [attendees]);
 
   if (loading) {
-    return <div className="empty-state">Loading summary...</div>;
+    return (
+      <div className="empty-state">
+        <p className="empty-state-title">Loading summary...</p>
+      </div>
+    );
   }
 
   if (attendees.length === 0) {
     return (
       <div className="empty-state">
-        No attendees yet. Import a sheet or add a walk-in to see counts.
+        <p className="empty-state-title">No attendance data yet</p>
+        <p className="empty-state-body">
+          {isAdmin
+            ? 'Import a registration sheet in Admin or add a walk-in on Check-in to see counts.'
+            : 'Check in a walk-in or wait for your admin to import the attendee list.'}
+        </p>
+        <div className="row">
+          {isAdmin && onGoToImport && (
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={onGoToImport}
+            >
+              Import attendees
+            </button>
+          )}
+          {onGoToCheckIn && (
+            <button type="button" onClick={onGoToCheckIn}>
+              Go to Check-in
+            </button>
+          )}
+        </div>
       </div>
     );
   }
@@ -98,70 +135,75 @@ export function SummaryScreen({
   return (
     <div className="stack">
       <p className="muted" style={{ margin: 0 }}>
-        Tap any count to filter the check-in list.
+        Tap any number to filter the Check-in list.
       </p>
 
+      <div className="stat-strip" role="group" aria-label="Attendance summary">
+        <button
+          type="button"
+          className="stat-cell"
+          onClick={() =>
+            onDrilldown({
+              label: 'Present',
+              predicate: (a) => a.present,
+            })
+          }
+        >
+          <span className="stat-cell-label">Present</span>
+          <span className="stat-cell-value is-present">
+            {stats.presentCount}
+          </span>
+          <span className="stat-cell-sub">{stats.presentPct}% of total</span>
+        </button>
+
+        <button
+          type="button"
+          className="stat-cell"
+          onClick={() =>
+            onDrilldown({
+              label: 'Not arrived',
+              predicate: (a) => !a.present,
+            })
+          }
+        >
+          <span className="stat-cell-label">Not arrived</span>
+          <span className="stat-cell-value">{stats.notArrivedCount}</span>
+          <span className="stat-cell-sub">Remaining</span>
+        </button>
+
+        <button
+          type="button"
+          className="stat-cell"
+          onClick={() =>
+            onDrilldown({
+              label: 'Registered',
+              predicate: (a) => !a.walkIn,
+            })
+          }
+        >
+          <span className="stat-cell-label">Registered</span>
+          <span className="stat-cell-value">{stats.registeredCount}</span>
+          <span className="stat-cell-sub">From sheet</span>
+        </button>
+
+        <button
+          type="button"
+          className="stat-cell"
+          onClick={() =>
+            onDrilldown({
+              label: 'Walk-ins',
+              predicate: (a) => a.walkIn,
+            })
+          }
+        >
+          <span className="stat-cell-label">Walk-ins</span>
+          <span className="stat-cell-value">{stats.walkInsCount}</span>
+          <span className="stat-cell-sub">Added at desk</span>
+        </button>
+      </div>
+
       <section className="section">
-        <h2>Attendance</h2>
-        <div className="stat-grid">
-          <button
-            type="button"
-            className="stat-btn"
-            onClick={() =>
-              onDrilldown({
-                label: 'Registered',
-                predicate: (a) => !a.walkIn,
-              })
-            }
-          >
-            <span>Registered</span>
-            <strong>{stats.registeredCount}</strong>
-          </button>
-
-          <button
-            type="button"
-            className="stat-btn"
-            onClick={() =>
-              onDrilldown({
-                label: 'Present',
-                predicate: (a) => a.present,
-              })
-            }
-          >
-            <span>Present</span>
-            <strong>{stats.presentCount}</strong>
-          </button>
-
-          <button
-            type="button"
-            className="stat-btn"
-            onClick={() =>
-              onDrilldown({
-                label: 'Not arrived',
-                predicate: (a) => !a.present,
-              })
-            }
-          >
-            <span>Not arrived</span>
-            <strong>{stats.notArrivedCount}</strong>
-          </button>
-
-          <button
-            type="button"
-            className="stat-btn"
-            onClick={() =>
-              onDrilldown({
-                label: 'Walk-ins',
-                predicate: (a) => a.walkIn,
-              })
-            }
-          >
-            <span>Walk-ins</span>
-            <strong>{stats.walkInsCount}</strong>
-          </button>
-        </div>
-
-        <h3>RSVP (registered)</h3>
+        <h2>RSVP (registered)</h2>
         <div className="stat-grid" style={{ marginBottom: 0 }}>
           <button
             type="button"
@@ -231,7 +273,7 @@ export function SummaryScreen({
             <thead>
               <tr>
                 <th>Preference</th>
-                <th>Total</th>
+                <th>Registered</th>
                 <th>Present</th>
               </tr>
             </thead>
@@ -286,7 +328,7 @@ export function SummaryScreen({
             <thead>
               <tr>
                 <th>Gender</th>
-                <th>Total</th>
+                <th>Registered</th>
                 <th>Present</th>
               </tr>
             </thead>

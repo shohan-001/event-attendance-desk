@@ -1,4 +1,12 @@
-import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from 'react';
 import { getDataClient } from '../lib/amplify';
 import {
   autoDetectColumns,
@@ -15,21 +23,49 @@ import {
   type ParsedSheet,
   type ParsedWorkbook,
 } from '../lib/spreadsheet';
+import { ConfirmDialog } from './ConfirmDialog';
 import type {
   AttendeeContactRecord,
   AttendeeRecord,
   EventRecord,
+  UserProfile,
 } from '../types/models';
 
 interface AdminScreenProps {
   event: EventRecord;
+  profile: UserProfile;
   attendees: AttendeeRecord[];
   onEventUpdated: (event: EventRecord) => void;
   onEventDeleted: () => void;
   onRefetch: () => Promise<void>;
+  onOpenInvite: () => void;
 }
 
-const MAPPING_FIELDS: { key: keyof ColumnMapping; label: string; required?: boolean }[] = [
+type AdminSection = 'import' | 'export' | 'volunteers' | 'danger';
+type ImportStep = 1 | 2 | 3 | 4;
+
+interface VolunteerAccount {
+  username: string;
+  email: string;
+  name?: string | null;
+  role: string;
+  status: string;
+  enabled: boolean;
+  createdAt?: string | null;
+}
+
+const IMPORT_STEPS: { step: ImportStep; label: string }[] = [
+  { step: 1, label: 'Upload' },
+  { step: 2, label: 'Match' },
+  { step: 3, label: 'Review' },
+  { step: 4, label: 'Confirm' },
+];
+
+const MAPPING_FIELDS: {
+  key: keyof ColumnMapping;
+  label: string;
+  required?: boolean;
+}[] = [
   { key: 'fullName', label: 'Full Name', required: true },
   { key: 'studentNumber', label: 'Student Number' },
   { key: 'email', label: 'Email (admin only)' },
@@ -42,30 +78,52 @@ const MAPPING_FIELDS: { key: keyof ColumnMapping; label: string; required?: bool
 
 export function AdminScreen({
   event,
+  profile,
   attendees,
   onEventUpdated,
   onEventDeleted,
   onRefetch,
+  onOpenInvite,
 }: AdminScreenProps) {
+  const [section, setSection] = useState<AdminSection>('import');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Import state
+  // Import stepper state
+  const [importStep, setImportStep] = useState<ImportStep>(1);
   const [sheetsUrl, setSheetsUrl] = useState('');
   const [fetchingSheet, setFetchingSheet] = useState(false);
   const [workbook, setWorkbook] = useState<ParsedWorkbook | null>(null);
   const [selectedTab, setSelectedTab] = useState('');
   const [parsedSheet, setParsedSheet] = useState<ParsedSheet | null>(null);
   const [mapping, setMapping] = useState<ColumnMapping | null>(null);
-  const [resolutions, setResolutions] = useState<Record<string, DuplicateResolution>>({});
+  const [resolutions, setResolutions] = useState<
+    Record<string, DuplicateResolution>
+  >({});
   const [importing, setImporting] = useState(false);
   const [importProgress, setImportProgress] = useState<string | null>(null);
 
-  // Export & delete state
+  // Export & Danger state
   const [exporting, setExporting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirmDeleteMode, setConfirmDeleteMode] = useState<
     null | 'attendees' | 'event'
   >(null);
+
+  // Volunteers management state
+  const [volunteers, setVolunteers] = useState<VolunteerAccount[]>([]);
+  const [loadingVolunteers, setLoadingVolunteers] = useState(false);
+  const [newVolEmail, setNewVolEmail] = useState('');
+  const [newVolName, setNewVolName] = useState('');
+  const [newVolRole, setNewVolRole] = useState<'Volunteer' | 'Admin'>('Volunteer');
+  const [creatingVol, setCreatingVol] = useState(false);
+  const [busyVolKey, setBusyVolKey] = useState<string | null>(null);
+  const [issuedCredential, setIssuedCredential] = useState<{
+    email: string;
+    password: string;
+    title: string;
+  } | null>(null);
+  const [confirmDisableVol, setConfirmDisableVol] =
+    useState<VolunteerAccount | null>(null);
 
   // Status banner
   const [status, setStatus] = useState<{
@@ -73,10 +131,53 @@ export function AdminScreen({
     text: string;
   } | null>(null);
 
+  const loadVolunteers = useCallback(async () => {
+    setLoadingVolunteers(true);
+    try {
+      const client = getDataClient();
+      const res = await client.queries.listVolunteers({ authMode: 'userPool' });
+      if (res.errors && res.errors.length > 0) {
+        throw new Error(res.errors[0].message);
+      }
+      const list = (res.data ?? []).filter(
+        (v): v is VolunteerAccount => Boolean(v)
+      );
+      setVolunteers(list);
+    } catch (err) {
+      setStatus({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Could not load volunteer accounts.',
+      });
+    } finally {
+      setLoadingVolunteers(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (section === 'volunteers') {
+      void loadVolunteers();
+    }
+  }, [section, loadVolunteers]);
+
+  function resetImportFlow() {
+    setImportStep(1);
+    setWorkbook(null);
+    setSelectedTab('');
+    setParsedSheet(null);
+    setMapping(null);
+    setResolutions({});
+    setSheetsUrl('');
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  }
+
   function loadParsedSheet(sheet: ParsedSheet) {
     setParsedSheet(sheet);
     setMapping(autoDetectColumns(sheet));
     setResolutions({});
+    setImportStep(2);
     setStatus(null);
   }
 
@@ -105,8 +206,7 @@ export function AdminScreen({
           return;
         }
         if (wb.sheetNames.length === 1) {
-          const sheet = wb.getSheet(wb.sheetNames[0]);
-          loadParsedSheet(sheet);
+          loadParsedSheet(wb.getSheet(wb.sheetNames[0]));
         } else {
           setWorkbook(wb);
           setSelectedTab(wb.sheetNames[0]);
@@ -166,6 +266,16 @@ export function AdminScreen({
     return prepareImportRows(parsedSheet, mapping);
   }, [parsedSheet, mapping]);
 
+  const resolvedPreviewRows = useMemo(() => {
+    if (!prepared) return [];
+    return resolveDuplicates(prepared, resolutions);
+  }, [prepared, resolutions]);
+
+  const generatedIdCount = useMemo(
+    () => resolvedPreviewRows.filter((r) => r.generatedId).length,
+    [resolvedPreviewRows]
+  );
+
   async function handleRunImport() {
     if (!parsedSheet || !mapping || !prepared) return;
     setImporting(true);
@@ -179,7 +289,6 @@ export function AdminScreen({
         attendees.map((a) => [a.studentNumber, a])
       );
 
-      // Load existing contacts to decide create vs update
       const existingContactIds = new Set<string>();
       let contactToken: string | null | undefined = undefined;
       do {
@@ -191,7 +300,6 @@ export function AdminScreen({
         })) as {
           data?: AttendeeContactRecord[];
           nextToken?: string | null;
-          errors?: { message: string }[];
         };
         for (const c of res.data ?? []) {
           if (c) existingContactIds.add(c.studentNumber);
@@ -224,9 +332,7 @@ export function AdminScreen({
               present: keepPresent,
               checkedInAt: existing.present
                 ? existing.checkedInAt ?? undefined
-                : row.importedPresent
-                  ? new Date().toISOString()
-                  : undefined,
+                : undefined,
               checkedInBy: existing.present
                 ? existing.checkedInBy ?? undefined
                 : row.importedPresent
@@ -251,9 +357,6 @@ export function AdminScreen({
               rsvpOriginal: row.rsvpOriginal,
               foodPreference: row.foodPreference,
               present: row.importedPresent,
-              checkedInAt: row.importedPresent
-                ? new Date().toISOString()
-                : undefined,
               checkedInBy: row.importedPresent ? 'Imported' : undefined,
               walkIn: false,
             },
@@ -265,7 +368,6 @@ export function AdminScreen({
           createdCount += 1;
         }
 
-        // Admin-only contact & raw originalRow
         const contactPayload = {
           eventId: event.id,
           studentNumber: row.studentNumber,
@@ -286,7 +388,6 @@ export function AdminScreen({
         }
       }
 
-      // Persist original column headers on Event for lossless export
       const evRes = await client.models.Event.update(
         {
           id: event.id,
@@ -302,11 +403,7 @@ export function AdminScreen({
       }
 
       await onRefetch();
-      setParsedSheet(null);
-      setMapping(null);
-      setWorkbook(null);
-      setSheetsUrl('');
-      if (fileInputRef.current) fileInputRef.current.value = '';
+      resetImportFlow();
 
       setStatus({
         type: 'ok',
@@ -356,7 +453,10 @@ export function AdminScreen({
               studentNumber: c.studentNumber,
               email: c.email,
               phone: c.phone,
-              originalRow: c.originalRow as Record<string, string> | string | null,
+              originalRow: c.originalRow as
+                | Record<string, string>
+                | string
+                | null,
             });
           }
         }
@@ -398,13 +498,124 @@ export function AdminScreen({
     }
   }
 
+  async function handleCreateVolunteer(e: FormEvent) {
+    e.preventDefault();
+    if (!newVolEmail.trim()) return;
+    setCreatingVol(true);
+    setStatus(null);
+    setIssuedCredential(null);
+
+    try {
+      const client = getDataClient();
+      const res = await client.mutations.createVolunteer(
+        {
+          email: newVolEmail.trim(),
+          name: newVolName.trim() || undefined,
+          role: newVolRole,
+        },
+        { authMode: 'userPool' }
+      );
+      if (res.errors && res.errors.length > 0) {
+        throw new Error(res.errors[0].message);
+      }
+      if (res.data) {
+        setIssuedCredential({
+          email: res.data.account.email,
+          password: res.data.temporaryPassword,
+          title: `Account created for ${res.data.account.email}`,
+        });
+        setNewVolEmail('');
+        setNewVolName('');
+        setNewVolRole('Volunteer');
+        await loadVolunteers();
+      }
+    } catch (err) {
+      setStatus({
+        type: 'error',
+        text:
+          err instanceof Error ? err.message : 'Could not create volunteer.',
+      });
+    } finally {
+      setCreatingVol(false);
+    }
+  }
+
+  async function handleToggleVolunteerEnabled(
+    account: VolunteerAccount,
+    enabled: boolean
+  ) {
+    setBusyVolKey(account.username);
+    setStatus(null);
+    try {
+      const client = getDataClient();
+      const res = await client.mutations.setVolunteerEnabled(
+        { username: account.username, enabled },
+        { authMode: 'userPool' }
+      );
+      if (res.errors && res.errors.length > 0) {
+        throw new Error(res.errors[0].message);
+      }
+      setStatus({
+        type: 'ok',
+        text: `${account.email} is now ${enabled ? 'enabled' : 'disabled'}.`,
+      });
+      await loadVolunteers();
+    } catch (err) {
+      setStatus({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Could not update account status.',
+      });
+    } finally {
+      setConfirmDisableVol(null);
+      setBusyVolKey(null);
+    }
+  }
+
+  async function handleResetVolunteerPassword(account: VolunteerAccount) {
+    setBusyVolKey(account.username);
+    setStatus(null);
+    setIssuedCredential(null);
+    try {
+      const client = getDataClient();
+      const res = await client.mutations.resetVolunteerPassword(
+        { username: account.username },
+        { authMode: 'userPool' }
+      );
+      if (res.errors && res.errors.length > 0) {
+        throw new Error(res.errors[0].message);
+      }
+      if (res.data?.mode === 'TEMPORARY_PASSWORD' && res.data.temporaryPassword) {
+        setIssuedCredential({
+          email: account.email,
+          password: res.data.temporaryPassword,
+          title: `New temporary password for ${account.email}`,
+        });
+      } else {
+        setStatus({
+          type: 'ok',
+          text: `Password reset code sent to ${account.email}.`,
+        });
+      }
+    } catch (err) {
+      setStatus({
+        type: 'error',
+        text:
+          err instanceof Error ? err.message : 'Could not reset password.',
+      });
+    } finally {
+      setBusyVolKey(null);
+    }
+  }
+
   async function handleDelete(mode: 'attendees' | 'event') {
     setDeleting(true);
     setStatus(null);
     try {
       const client = getDataClient();
 
-      // Delete all Attendee records
       for (const att of attendees) {
         await client.models.Attendee.delete(
           { eventId: event.id, studentNumber: att.studentNumber },
@@ -412,7 +623,7 @@ export function AdminScreen({
         );
       }
 
-      // Delete all AttendeeContact records
+      // Always delete matching AttendeeContact records as well
       let nextToken: string | null | undefined = undefined;
       do {
         const res = (await client.models.AttendeeContact.list({
@@ -423,7 +634,6 @@ export function AdminScreen({
         })) as {
           data?: AttendeeContactRecord[];
           nextToken?: string | null;
-          errors?: { message: string }[];
         };
         for (const c of res.data ?? []) {
           if (c) {
@@ -447,7 +657,10 @@ export function AdminScreen({
 
       await onRefetch();
       setConfirmDeleteMode(null);
-      setStatus({ type: 'ok', text: 'All attendee data deleted for this event.' });
+      setStatus({
+        type: 'ok',
+        text: 'All attendees and contact records deleted for this event.',
+      });
     } catch (err) {
       setStatus({
         type: 'error',
@@ -460,6 +673,53 @@ export function AdminScreen({
 
   return (
     <div className="stack">
+      <div className="subtabs" role="tablist" aria-label="Admin sections">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={section === 'import'}
+          onClick={() => {
+            setStatus(null);
+            setSection('import');
+          }}
+        >
+          Import
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={section === 'export'}
+          onClick={() => {
+            setStatus(null);
+            setSection('export');
+          }}
+        >
+          Export
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={section === 'volunteers'}
+          onClick={() => {
+            setStatus(null);
+            setSection('volunteers');
+          }}
+        >
+          Volunteers
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={section === 'danger'}
+          onClick={() => {
+            setStatus(null);
+            setSection('danger');
+          }}
+        >
+          Danger zone
+        </button>
+      </div>
+
       {status && (
         <div
           className={`banner ${
@@ -475,261 +735,566 @@ export function AdminScreen({
         </div>
       )}
 
-      <section className="section">
-        <h2>Import attendees</h2>
-        <p className="muted" style={{ marginTop: 0 }}>
-          Re-importing updates details while keeping existing check-ins.
-        </p>
+      {section === 'import' && (
+        <section className="section">
+          <h2>Import attendees</h2>
 
-        <div className="field">
-          <label htmlFor="sheet-upload">Upload .csv or .xlsx file</label>
-          <input
-            ref={fileInputRef}
-            id="sheet-upload"
-            type="file"
-            accept=".csv,.xlsx,.xls"
-            onChange={(e) => void handleFileChange(e)}
-            disabled={importing}
-          />
-        </div>
+          <ol className="stepper" aria-label="Import steps">
+            {IMPORT_STEPS.map((item) => {
+              const isDone = importStep > item.step;
+              const isActive = importStep === item.step;
+              return (
+                <li
+                  key={item.step}
+                  className={`stepper-item${isDone ? ' is-done' : ''}${
+                    isActive ? ' is-active' : ''
+                  }`}
+                  aria-current={isActive ? 'step' : undefined}
+                >
+                  <span className="stepper-circle">
+                    {isDone ? (
+                      <svg
+                        width="14"
+                        height="14"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M3 8.5L6.5 12L13 4.5"
+                          stroke="currentColor"
+                          strokeWidth="2.2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    ) : (
+                      item.step
+                    )}
+                  </span>
+                  <span className="stepper-label">{item.label}</span>
+                </li>
+              );
+            })}
+          </ol>
 
-        <form onSubmit={handleFetchGoogleSheet} className="stack">
-          <div className="banner banner-warn" style={{ marginBottom: 0 }}>
-            Google Sheets link import only works if the sheet is shared as
-            &ldquo;Anyone with the link&rdquo;, which exposes student personal
-            data publicly. Prefer downloading as CSV/XLSX and uploading above.
-          </div>
+          {importStep === 1 && (
+            <div className="stack">
+              <p className="muted" style={{ margin: 0 }}>
+                Upload a Google Forms export (.csv or .xlsx). Re-importing
+                updates details while keeping existing check-ins.
+              </p>
 
-          <div className="field" style={{ marginBottom: 0 }}>
-            <label htmlFor="sheets-link">Or paste Google Sheets link</label>
-            <input
-              id="sheets-link"
-              type="url"
-              value={sheetsUrl}
-              onChange={(e) => setSheetsUrl(e.target.value)}
-              placeholder="https://docs.google.com/spreadsheets/d/..."
-              disabled={fetchingSheet || importing}
-            />
-          </div>
-
-          <div>
-            <button
-              type="submit"
-              disabled={fetchingSheet || importing || !sheetsUrl.trim()}
-            >
-              {fetchingSheet ? 'Fetching...' : 'Load Google Sheet'}
-            </button>
-          </div>
-        </form>
-
-        {workbook && !parsedSheet && (
-          <div className="stack" style={{ marginTop: '16px' }}>
-            <h3>Choose workbook tab</h3>
-            <div className="field" style={{ marginBottom: 0 }}>
-              <label htmlFor="workbook-tab">Sheet tab</label>
-              <select
-                id="workbook-tab"
-                value={selectedTab}
-                onChange={(e) => setSelectedTab(e.target.value)}
-              >
-                {workbook.sheetNames.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={handleSelectWorkbookTab}
-              >
-                Use this tab
-              </button>
-            </div>
-          </div>
-        )}
-
-        {parsedSheet && mapping && (
-          <div className="stack" style={{ marginTop: '20px' }}>
-            <h3>Confirm column mapping</h3>
-            <div className="table-scroll">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Field</th>
-                    <th>Spreadsheet column</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {MAPPING_FIELDS.map((field) => (
-                    <tr key={field.key}>
-                      <td>
-                        <strong>{field.label}</strong>
-                        {field.required ? ' *' : ''}
-                      </td>
-                      <td>
-                        <select
-                          aria-label={field.label}
-                          value={mapping[field.key]}
-                          onChange={(e) =>
-                            setMapping((prev) =>
-                              prev
-                                ? { ...prev, [field.key]: e.target.value }
-                                : prev
-                            )
-                          }
-                        >
-                          <option value="">(Not mapped)</option>
-                          {parsedSheet.headers.map((h) => (
-                            <option key={h} value={h}>
-                              {h}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            {!mapping.fullName ? (
-              <div className="banner banner-error">
-                Select a Full Name column to continue.
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label htmlFor="sheet-upload">Upload .csv or .xlsx file</label>
+                <input
+                  ref={fileInputRef}
+                  id="sheet-upload"
+                  type="file"
+                  accept=".csv,.xlsx,.xls"
+                  onChange={(e) => void handleFileChange(e)}
+                  disabled={importing}
+                />
               </div>
-            ) : (
-              prepared && (
+
+              {workbook && (
                 <div className="stack">
-                  <div className="banner" style={{ marginBottom: 0 }}>
-                    <strong>Import preview:</strong>{' '}
-                    {prepared.validRows.length} unique rows,{' '}
-                    {prepared.duplicates.length} duplicate group(s) to resolve.
-                    {prepared.skippedTotalRows > 0 &&
-                      ` Ignored ${prepared.skippedTotalRows} total/summary row(s).`}
-                    {prepared.skippedBlankRows > 0 &&
-                      ` Ignored ${prepared.skippedBlankRows} blank-name row(s).`}
-                  </div>
-
-                  {prepared.duplicates.length > 0 && (
-                    <div className="stack">
-                      <h3>Resolve possible duplicates</h3>
-                      {prepared.duplicates.map((group) => (
-                        <div key={group.key} className="section" style={{ marginBottom: 0 }}>
-                          <p style={{ marginTop: 0 }}>
-                            <strong>
-                              Duplicate{' '}
-                              {group.reason === 'studentNumber'
-                                ? 'student number'
-                                : 'name'}
-                              :
-                            </strong>{' '}
-                            {group.rows[0].name} ({group.rows[0].studentNumber})
-                          </p>
-                          <ul className="muted" style={{ paddingLeft: '20px' }}>
-                            {group.rows.map((r) => (
-                              <li key={r.rowIndex}>
-                                Row {r.rowIndex}: {r.name} | ID: {r.studentNumber} |
-                                RSVP: {r.rsvp} | Food: {r.foodPreference || '-'}
-                              </li>
-                            ))}
-                          </ul>
-                          <div className="field" style={{ marginBottom: 0 }}>
-                            <label htmlFor={`dup-${group.key}`}>Resolution</label>
-                            <select
-                              id={`dup-${group.key}`}
-                              value={resolutions[group.key] ?? 'keep_first'}
-                              onChange={(e) =>
-                                setResolutions((prev) => ({
-                                  ...prev,
-                                  [group.key]: e.target
-                                    .value as DuplicateResolution,
-                                }))
-                              }
-                            >
-                              <option value="keep_first">Keep first row</option>
-                              <option value="keep_last">Keep last row</option>
-                              <option value="merge">Merge non-empty fields</option>
-                              <option value="keep_all">
-                                Keep all (assign separate IDs)
-                              </option>
-                            </select>
-                          </div>
-                        </div>
+                  <div className="field" style={{ marginBottom: 0 }}>
+                    <label htmlFor="workbook-tab">Choose workbook tab</label>
+                    <select
+                      id="workbook-tab"
+                      value={selectedTab}
+                      onChange={(e) => setSelectedTab(e.target.value)}
+                    >
+                      {workbook.sheetNames.map((name) => (
+                        <option key={name} value={name}>
+                          {name}
+                        </option>
                       ))}
-                    </div>
-                  )}
-
-                  <div className="row">
+                    </select>
+                  </div>
+                  <div>
                     <button
                       type="button"
                       className="btn-primary"
-                      disabled={importing}
-                      onClick={() => void handleRunImport()}
+                      onClick={handleSelectWorkbookTab}
                     >
-                      {importing
-                        ? importProgress || 'Importing...'
-                        : 'Confirm and import'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={importing}
-                      onClick={() => {
-                        setParsedSheet(null);
-                        setMapping(null);
-                        setWorkbook(null);
-                      }}
-                    >
-                      Cancel
+                      Continue with tab
                     </button>
                   </div>
                 </div>
-              )
+              )}
+
+              <form onSubmit={handleFetchGoogleSheet} className="stack">
+                <div className="banner banner-warn" style={{ marginBottom: 0 }}>
+                  Google Sheets link import only works if the sheet is shared as
+                  &ldquo;Anyone with the link&rdquo;, which exposes student
+                  personal data publicly. Prefer downloading as CSV/XLSX and
+                  uploading above.
+                </div>
+
+                <div className="field" style={{ marginBottom: 0 }}>
+                  <label htmlFor="sheets-link">
+                    Or paste Google Sheets link
+                  </label>
+                  <input
+                    id="sheets-link"
+                    type="url"
+                    value={sheetsUrl}
+                    onChange={(e) => setSheetsUrl(e.target.value)}
+                    placeholder="https://docs.google.com/spreadsheets/d/..."
+                    disabled={fetchingSheet || importing}
+                  />
+                </div>
+
+                <div>
+                  <button
+                    type="submit"
+                    disabled={fetchingSheet || importing || !sheetsUrl.trim()}
+                  >
+                    {fetchingSheet ? 'Fetching...' : 'Load Google Sheet'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {importStep === 2 && parsedSheet && mapping && (
+            <div className="stack">
+              <p className="muted" style={{ margin: 0 }}>
+                Confirm which spreadsheet column maps to each field. Only Full
+                Name is required.
+              </p>
+
+              <div className="table-scroll">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Field</th>
+                      <th>Spreadsheet column</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {MAPPING_FIELDS.map((field) => (
+                      <tr key={field.key}>
+                        <td>
+                          <strong>{field.label}</strong>
+                          {field.required ? ' *' : ''}
+                        </td>
+                        <td>
+                          <select
+                            aria-label={field.label}
+                            value={mapping[field.key]}
+                            onChange={(e) =>
+                              setMapping((prev) =>
+                                prev
+                                  ? { ...prev, [field.key]: e.target.value }
+                                  : prev
+                              )
+                            }
+                          >
+                            <option value="">(Not mapped)</option>
+                            {parsedSheet.headers.map((h) => (
+                              <option key={h} value={h}>
+                                {h}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {!mapping.fullName && (
+                <div className="banner banner-error" style={{ marginBottom: 0 }}>
+                  Select a Full Name column before continuing.
+                </div>
+              )}
+
+              <div className="row-between">
+                <button type="button" onClick={resetImportFlow}>
+                  Back
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={!mapping.fullName}
+                  onClick={() => setImportStep(3)}
+                >
+                  Continue to review
+                </button>
+              </div>
+            </div>
+          )}
+
+          {importStep === 3 && prepared && (
+            <div className="stack">
+              <div className="banner" style={{ marginBottom: 0 }}>
+                <strong>Summary:</strong> {prepared.validRows.length} unique
+                rows, {prepared.duplicates.length} duplicate group(s),{' '}
+                {generatedIdCount} row(s) assigned generated IDs.
+                {prepared.skippedTotalRows > 0 &&
+                  ` Ignored ${prepared.skippedTotalRows} total/summary row(s).`}
+                {prepared.skippedBlankRows > 0 &&
+                  ` Ignored ${prepared.skippedBlankRows} blank-name row(s).`}
+              </div>
+
+              {prepared.duplicates.length === 0 ? (
+                <div className="banner banner-ok" style={{ marginBottom: 0 }}>
+                  No duplicate rows detected.
+                </div>
+              ) : (
+                <div className="stack">
+                  <h3 style={{ marginTop: 0 }}>Resolve possible duplicates</h3>
+                  {prepared.duplicates.map((group) => (
+                    <div
+                      key={group.key}
+                      className="section"
+                      style={{ marginBottom: 0 }}
+                    >
+                      <p style={{ marginTop: 0 }}>
+                        <strong>
+                          Duplicate{' '}
+                          {group.reason === 'studentNumber'
+                            ? 'student number'
+                            : 'name'}
+                          :
+                        </strong>{' '}
+                        {group.rows[0].name} ({group.rows[0].studentNumber})
+                      </p>
+                      <ul className="muted" style={{ paddingLeft: '20px' }}>
+                        {group.rows.map((r) => (
+                          <li key={r.rowIndex}>
+                            Row {r.rowIndex}: {r.name} | ID: {r.studentNumber} |
+                            RSVP: {r.rsvp} | Food: {r.foodPreference || '-'}
+                          </li>
+                        ))}
+                      </ul>
+                      <div className="field" style={{ marginBottom: 0 }}>
+                        <label htmlFor={`dup-${group.key}`}>Resolution</label>
+                        <select
+                          id={`dup-${group.key}`}
+                          value={resolutions[group.key] ?? 'keep_first'}
+                          onChange={(e) =>
+                            setResolutions((prev) => ({
+                              ...prev,
+                              [group.key]: e.target
+                                .value as DuplicateResolution,
+                            }))
+                          }
+                        >
+                          <option value="keep_first">Keep first row</option>
+                          <option value="keep_last">Keep last row</option>
+                          <option value="merge">Merge non-empty fields</option>
+                          <option value="keep_all">
+                            Keep all (assign separate IDs)
+                          </option>
+                        </select>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="row-between">
+                <button type="button" onClick={() => setImportStep(2)}>
+                  Back
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => setImportStep(4)}
+                >
+                  Continue to confirm
+                </button>
+              </div>
+            </div>
+          )}
+
+          {importStep === 4 && prepared && (
+            <div className="stack">
+              <div className="banner" style={{ marginBottom: 0 }}>
+                Ready to import{' '}
+                <strong>{resolvedPreviewRows.length} attendees</strong> into{' '}
+                <strong>{event.name}</strong>. Existing check-ins will be
+                preserved.
+              </div>
+
+              <div className="row-between">
+                <button
+                  type="button"
+                  disabled={importing}
+                  onClick={() => setImportStep(3)}
+                >
+                  Back
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={importing}
+                  onClick={() => void handleRunImport()}
+                >
+                  {importing
+                    ? importProgress || 'Importing...'
+                    : 'Confirm and import'}
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {section === 'export' && (
+        <section className="section">
+          <h2>Export attendance</h2>
+          {attendees.length === 0 ? (
+            <div className="empty-state">
+              <p className="empty-state-title">Nothing to export yet</p>
+              <p className="empty-state-body">
+                Import a registration sheet first, then export attendance as CSV
+                or XLSX.
+              </p>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => setSection('import')}
+              >
+                Go to Import
+              </button>
+            </div>
+          ) : (
+            <div className="stack">
+              <p className="muted" style={{ margin: 0 }}>
+                Exports {attendees.length} rows with original columns plus
+                Attendance, Check-in Time, Checked In By, and Walk-in. Cells
+                starting with =, +, -, or @ are neutralised.
+              </p>
+              <div className="row">
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={exporting}
+                  onClick={() => void handleExport('csv')}
+                >
+                  {exporting ? 'Exporting...' : 'Export CSV'}
+                </button>
+                <button
+                  type="button"
+                  disabled={exporting}
+                  onClick={() => void handleExport('xlsx')}
+                >
+                  {exporting ? 'Exporting...' : 'Export XLSX'}
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {section === 'volunteers' && (
+        <div className="stack">
+          {issuedCredential && (
+            <div className="credential-box" role="status">
+              <div>
+                <strong>{issuedCredential.title}</strong>
+              </div>
+              <div style={{ fontSize: 'var(--text-sm)', marginTop: '4px' }}>
+                Share this temporary password privately. They will set their own
+                password on first sign-in.
+              </div>
+              <div className="credential-code">{issuedCredential.password}</div>
+              <div className="row" style={{ marginTop: '12px' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(
+                      issuedCredential.password
+                    );
+                  }}
+                >
+                  Copy password
+                </button>
+                <button type="button" onClick={onOpenInvite}>
+                  Show Invite QR
+                </button>
+                <button
+                  type="button"
+                  className="btn-quiet"
+                  onClick={() => setIssuedCredential(null)}
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
+
+          <section className="section">
+            <div className="row-between" style={{ marginBottom: '12px' }}>
+              <h2 style={{ margin: 0 }}>Add volunteer</h2>
+              <button type="button" onClick={onOpenInvite}>
+                Invite QR &amp; link
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateVolunteer} className="stack">
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label htmlFor="vol-email">Email address</label>
+                <input
+                  id="vol-email"
+                  type="email"
+                  required
+                  value={newVolEmail}
+                  onChange={(e) => setNewVolEmail(e.target.value)}
+                  placeholder="volunteer@example.com"
+                />
+              </div>
+
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label htmlFor="vol-name">Name (shown on check-ins)</label>
+                <input
+                  id="vol-name"
+                  type="text"
+                  value={newVolName}
+                  onChange={(e) => setNewVolName(e.target.value)}
+                  placeholder="Kasun"
+                />
+              </div>
+
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label htmlFor="vol-role">Role</label>
+                <select
+                  id="vol-role"
+                  value={newVolRole}
+                  onChange={(e) =>
+                    setNewVolRole(e.target.value as 'Volunteer' | 'Admin')
+                  }
+                >
+                  <option value="Volunteer">Volunteer (check-in only)</option>
+                  <option value="Admin">Admin (full access)</option>
+                </select>
+              </div>
+
+              <div>
+                <button
+                  type="submit"
+                  className="btn-primary"
+                  disabled={creatingVol || !newVolEmail.trim()}
+                >
+                  {creatingVol ? 'Creating account...' : 'Create account'}
+                </button>
+              </div>
+            </form>
+          </section>
+
+          <section className="section">
+            <div className="row-between" style={{ marginBottom: '12px' }}>
+              <h2 style={{ margin: 0 }}>Accounts ({volunteers.length})</h2>
+              <button
+                type="button"
+                className="btn-quiet"
+                disabled={loadingVolunteers}
+                onClick={() => void loadVolunteers()}
+              >
+                Refresh
+              </button>
+            </div>
+
+            {loadingVolunteers ? (
+              <div className="empty-state">
+                <p className="empty-state-title">Loading accounts...</p>
+              </div>
+            ) : volunteers.length === 0 ? (
+              <div className="empty-state">
+                <p className="empty-state-title">No accounts found</p>
+                <p className="empty-state-body">
+                  Add a volunteer account above to let them sign in on their
+                  phone.
+                </p>
+              </div>
+            ) : (
+              <div className="attendee-list">
+                {volunteers.map((acc) => {
+                  const isSelf =
+                    acc.username === profile.username ||
+                    (acc.email &&
+                      profile.email &&
+                      acc.email.toLowerCase() === profile.email.toLowerCase());
+                  const isBusy = busyVolKey === acc.username;
+                  const statusLabel = !acc.enabled
+                    ? 'Disabled'
+                    : acc.status === 'FORCE_CHANGE_PASSWORD'
+                      ? 'First login pending'
+                      : 'Active';
+
+                  return (
+                    <div key={acc.username} className="volunteer-row">
+                      <div className="attendee-main">
+                        <div className="attendee-name">
+                          {acc.name || acc.email}
+                          {isSelf && <span className="attendee-tag">You</span>}
+                        </div>
+                        <div className="attendee-meta">
+                          <span>{acc.email}</span>
+                          <span>{acc.role}</span>
+                          <span>{statusLabel}</span>
+                        </div>
+                      </div>
+
+                      <div className="row">
+                        <button
+                          type="button"
+                          className="btn-quiet"
+                          disabled={isBusy || !acc.enabled}
+                          onClick={() => void handleResetVolunteerPassword(acc)}
+                        >
+                          Reset password
+                        </button>
+                        {!isSelf && (
+                          <button
+                            type="button"
+                            className={
+                              acc.enabled ? 'btn-danger-outline' : 'btn-quiet'
+                            }
+                            disabled={isBusy}
+                            onClick={() => {
+                              if (acc.enabled) {
+                                setConfirmDisableVol(acc);
+                              } else {
+                                void handleToggleVolunteerEnabled(acc, true);
+                              }
+                            }}
+                          >
+                            {acc.enabled ? 'Disable' : 'Enable'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             )}
-          </div>
-        )}
-      </section>
-
-      <section className="section">
-        <h2>Export attendance</h2>
-        <p className="muted" style={{ marginTop: 0 }}>
-          Includes original columns plus Attendance, Check-in Time, Checked In
-          By, and Walk-in. Cells starting with =, +, -, or @ are neutralised.
-        </p>
-        <div className="row">
-          <button
-            type="button"
-            disabled={exporting || attendees.length === 0}
-            onClick={() => void handleExport('csv')}
-          >
-            {exporting ? 'Exporting...' : 'Export CSV'}
-          </button>
-          <button
-            type="button"
-            disabled={exporting || attendees.length === 0}
-            onClick={() => void handleExport('xlsx')}
-          >
-            {exporting ? 'Exporting...' : 'Export XLSX'}
-          </button>
+          </section>
         </div>
-      </section>
+      )}
 
-      <section className="section">
-        <h2>Delete data</h2>
-        <p className="muted" style={{ marginTop: 0 }}>
-          Permanent action. Export a backup before deleting event data.
-        </p>
+      {section === 'danger' && (
+        <section className="section">
+          <h2>Danger zone</h2>
+          <p className="muted" style={{ marginTop: 0 }}>
+            Permanent actions. Export a backup first. Deleting attendees or an
+            event removes both attendee rows and admin-only contact records.
+          </p>
 
-        {!confirmDeleteMode ? (
           <div className="row">
             <button
               type="button"
-              className="btn-danger"
+              className="btn-danger-outline"
               disabled={deleting || attendees.length === 0}
               onClick={() => setConfirmDeleteMode('attendees')}
             >
-              Delete all attendees
+              Delete all attendees ({attendees.length})
             </button>
             <button
               type="button"
@@ -740,33 +1305,44 @@ export function AdminScreen({
               Delete event and all data
             </button>
           </div>
-        ) : (
-          <div className="banner banner-error" style={{ marginBottom: 0 }}>
-            <p style={{ marginTop: 0 }}>
-              {confirmDeleteMode === 'event'
-                ? `Delete "${event.name}" and all ${attendees.length} attendee records?`
-                : `Delete all ${attendees.length} attendee and contact records for "${event.name}"?`}
-            </p>
-            <div className="row">
-              <button
-                type="button"
-                className="btn-danger"
-                disabled={deleting}
-                onClick={() => void handleDelete(confirmDeleteMode)}
-              >
-                {deleting ? 'Deleting...' : 'Confirm delete'}
-              </button>
-              <button
-                type="button"
-                disabled={deleting}
-                onClick={() => setConfirmDeleteMode(null)}
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        )}
-      </section>
+        </section>
+      )}
+
+      {confirmDeleteMode && (
+        <ConfirmDialog
+          title={
+            confirmDeleteMode === 'event'
+              ? `Delete "${event.name}"?`
+              : 'Delete all attendees?'
+          }
+          body={
+            confirmDeleteMode === 'event'
+              ? `This permanently deletes "${event.name}", all ${attendees.length} attendee rows, and all matching contact records.`
+              : `This permanently deletes all ${attendees.length} attendee rows and matching contact records for "${event.name}".`
+          }
+          confirmLabel="Delete permanently"
+          cancelLabel="Cancel"
+          destructive
+          busy={deleting}
+          onConfirm={() => void handleDelete(confirmDeleteMode)}
+          onCancel={() => setConfirmDeleteMode(null)}
+        />
+      )}
+
+      {confirmDisableVol && (
+        <ConfirmDialog
+          title={`Disable ${confirmDisableVol.name || confirmDisableVol.email}?`}
+          body="They will not be able to sign in until you re-enable their account."
+          confirmLabel="Disable account"
+          cancelLabel="Cancel"
+          destructive
+          busy={busyVolKey === confirmDisableVol.username}
+          onConfirm={() =>
+            void handleToggleVolunteerEnabled(confirmDisableVol, false)
+          }
+          onCancel={() => setConfirmDisableVol(null)}
+        />
+      )}
     </div>
   );
 }

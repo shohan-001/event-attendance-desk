@@ -1,6 +1,8 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useMemo, useState, type FormEvent } from 'react';
 import { getDataClient } from '../lib/amplify';
-import { normalizeStudentNumber } from '../lib/spreadsheet';
+import { normalizeStudentNumber } from '../lib/normalize';
+import { ConfirmDialog } from './ConfirmDialog';
+import { Toast } from './Toast';
 import type {
   ActiveDrilldownFilter,
   AttendeeRecord,
@@ -10,6 +12,7 @@ import type {
 interface CheckInScreenProps {
   eventId: string;
   volunteerName: string;
+  isAdmin?: boolean;
   attendees: AttendeeRecord[];
   loading: boolean;
   error: string | null;
@@ -17,6 +20,7 @@ interface CheckInScreenProps {
   onClearDrilldown: () => void;
   onServerRecord: (record: AttendeeRecord) => void;
   onRefetch: () => Promise<void>;
+  onGoToImport?: () => void;
 }
 
 function formatCheckInTime(iso: string | null | undefined): string {
@@ -26,9 +30,15 @@ function formatCheckInTime(iso: string | null | undefined): string {
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
+function looksLikeStudentId(text: string): boolean {
+  const trimmed = text.trim();
+  return trimmed.length >= 3 && /\d/.test(trimmed) && !/\s/.test(trimmed);
+}
+
 export function CheckInScreen({
   eventId,
   volunteerName,
+  isAdmin = false,
   attendees,
   loading,
   error,
@@ -36,6 +46,7 @@ export function CheckInScreen({
   onClearDrilldown,
   onServerRecord,
   onRefetch,
+  onGoToImport,
 }: CheckInScreenProps) {
   const [query, setQuery] = useState('');
   const [presenceFilter, setPresenceFilter] = useState<PresenceFilter>('all');
@@ -44,6 +55,12 @@ export function CheckInScreen({
     type: 'ok' | 'warn' | 'error';
     text: string;
   } | null>(null);
+  const [toast, setToast] = useState<{
+    message: string;
+    attendee?: AttendeeRecord;
+  } | null>(null);
+  const [confirmUndoTarget, setConfirmUndoTarget] =
+    useState<AttendeeRecord | null>(null);
 
   // Walk-in form state
   const [showWalkIn, setShowWalkIn] = useState(false);
@@ -62,6 +79,7 @@ export function CheckInScreen({
       all: attendees.length,
       present,
       notArrived: attendees.length - present,
+      pct: attendees.length > 0 ? Math.round((present / attendees.length) * 100) : 0,
     };
   }, [attendees]);
 
@@ -79,6 +97,21 @@ export function CheckInScreen({
       return true;
     });
   }, [attendees, query, presenceFilter, drilldownFilter]);
+
+  const dismissToast = useCallback(() => setToast(null), []);
+
+  function openWalkInWithPrefill(prefillText?: string) {
+    if (prefillText && prefillText.trim()) {
+      if (looksLikeStudentId(prefillText)) {
+        setWalkInStudentNumber(prefillText.trim().toUpperCase());
+        setWalkInName('');
+      } else {
+        setWalkInName(prefillText.trim());
+        setWalkInStudentNumber('');
+      }
+    }
+    setShowWalkIn(true);
+  }
 
   async function handleCheckIn(attendee: AttendeeRecord) {
     const key = attendee.studentNumber;
@@ -109,7 +142,7 @@ export function CheckInScreen({
       }
 
       if (res.data) {
-        onServerRecord({
+        const updated: AttendeeRecord = {
           eventId: res.data.eventId,
           studentNumber: res.data.studentNumber,
           name: res.data.name,
@@ -121,12 +154,17 @@ export function CheckInScreen({
           checkedInAt: res.data.checkedInAt ?? null,
           checkedInBy: res.data.checkedInBy ?? null,
           walkIn: Boolean(res.data.walkIn),
+        };
+        onServerRecord(updated);
+        setToast({
+          message: `Checked in ${updated.name}`,
+          attendee: updated,
         });
       }
     } catch (err) {
       setNotice({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Check-in failed.',
+        text: err instanceof Error ? err.message : 'Check-in failed. Check your connection and try again.',
       });
     } finally {
       setPendingKeys((p) => {
@@ -137,10 +175,25 @@ export function CheckInScreen({
     }
   }
 
-  async function handleUndo(attendee: AttendeeRecord) {
+  function requestUndo(attendee: AttendeeRecord) {
+    const checkedBy = (attendee.checkedInBy ?? '').trim();
+    const isSomeoneElse =
+      checkedBy !== '' &&
+      checkedBy !== 'Imported' &&
+      checkedBy.toLowerCase() !== volunteerName.trim().toLowerCase();
+
+    if (isSomeoneElse) {
+      setConfirmUndoTarget(attendee);
+      return;
+    }
+    void executeUndo(attendee);
+  }
+
+  async function executeUndo(attendee: AttendeeRecord) {
     const key = attendee.studentNumber;
     setPendingKeys((p) => ({ ...p, [key]: true }));
     setNotice(null);
+    setToast(null);
 
     try {
       const client = getDataClient();
@@ -175,13 +228,15 @@ export function CheckInScreen({
           checkedInBy: res.data.checkedInBy ?? null,
           walkIn: Boolean(res.data.walkIn),
         });
+        setToast({ message: `Undid check-in for ${attendee.name}` });
       }
     } catch (err) {
       setNotice({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Undo failed.',
+        text: err instanceof Error ? err.message : 'Undo failed. Try again.',
       });
     } finally {
+      setConfirmUndoTarget(null);
       setPendingKeys((p) => {
         const next = { ...p };
         delete next[key];
@@ -220,7 +275,7 @@ export function CheckInScreen({
       }
 
       if (res.data) {
-        onServerRecord({
+        const created: AttendeeRecord = {
           eventId: res.data.eventId,
           studentNumber: res.data.studentNumber,
           name: res.data.name,
@@ -232,15 +287,14 @@ export function CheckInScreen({
           checkedInAt: res.data.checkedInAt ?? null,
           checkedInBy: res.data.checkedInBy ?? null,
           walkIn: Boolean(res.data.walkIn),
-        });
-        setNotice({
-          type: 'ok',
-          text: `Walk-in added and checked in: ${res.data.name}`,
-        });
+        };
+        onServerRecord(created);
+        setToast({ message: `Walk-in checked in: ${created.name}` });
         setWalkInName('');
         setWalkInStudentNumber('');
         setWalkInFood('');
         setWalkInGender('');
+        setQuery('');
         setShowWalkIn(false);
       }
     } catch (err) {
@@ -287,50 +341,91 @@ export function CheckInScreen({
         </div>
       )}
 
-      <div className="field">
-        <label htmlFor="attendee-search">Search name or student number</label>
-        <input
-          id="attendee-search"
-          type="search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Type name or student number"
-          autoComplete="off"
-        />
-      </div>
+      <div className="checkin-sticky">
+        <div className="progress-header">
+          <span className="progress-text">
+            {counts.present} of {counts.all} present
+          </span>
+          <button
+            type="button"
+            className="btn-quiet"
+            style={{ minHeight: '36px', padding: '0 12px' }}
+            onClick={() =>
+              showWalkIn ? setShowWalkIn(false) : openWalkInWithPrefill()
+            }
+            aria-expanded={showWalkIn}
+          >
+            {showWalkIn ? 'Close walk-in' : 'Add walk-in'}
+          </button>
+        </div>
 
-      <div className="filter-bar" role="group" aria-label="Attendance filter">
-        <button
-          type="button"
-          aria-pressed={presenceFilter === 'all'}
-          onClick={() => setPresenceFilter('all')}
+        <div
+          className="progress-track"
+          role="progressbar"
+          aria-valuenow={counts.present}
+          aria-valuemin={0}
+          aria-valuemax={counts.all}
+          aria-label="Attendance progress"
         >
-          All ({counts.all})
-        </button>
-        <button
-          type="button"
-          aria-pressed={presenceFilter === 'present'}
-          onClick={() => setPresenceFilter('present')}
-        >
-          Present ({counts.present})
-        </button>
-        <button
-          type="button"
-          aria-pressed={presenceFilter === 'not_arrived'}
-          onClick={() => setPresenceFilter('not_arrived')}
-        >
-          Not arrived ({counts.notArrived})
-        </button>
-      </div>
+          <div className="progress-fill" style={{ width: `${counts.pct}%` }} />
+        </div>
 
-      <div style={{ marginBottom: '16px' }}>
-        <button
-          type="button"
-          onClick={() => setShowWalkIn((v) => !v)}
-          aria-expanded={showWalkIn}
-        >
-          {showWalkIn ? 'Close walk-in form' : 'Add walk-in'}
-        </button>
+        <div className="search-wrap">
+          <span className="search-icon" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 20 20" fill="none">
+              <circle cx="9" cy="9" r="6" stroke="currentColor" strokeWidth="1.75" />
+              <path
+                d="M13.5 13.5L17.5 17.5"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+              />
+            </svg>
+          </span>
+          <input
+            id="attendee-search"
+            type="search"
+            className={query ? 'has-value' : undefined}
+            aria-label="Search name or student number"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Name or student no."
+            autoComplete="off"
+          />
+          {query && (
+            <button
+              type="button"
+              className="search-clear"
+              onClick={() => setQuery('')}
+            >
+              Clear
+            </button>
+          )}
+        </div>
+
+        <div className="segmented" role="group" aria-label="Attendance filter">
+          <button
+            type="button"
+            aria-pressed={presenceFilter === 'all'}
+            onClick={() => setPresenceFilter('all')}
+          >
+            All ({counts.all})
+          </button>
+          <button
+            type="button"
+            aria-pressed={presenceFilter === 'not_arrived'}
+            onClick={() => setPresenceFilter('not_arrived')}
+          >
+            Not arrived ({counts.notArrived})
+          </button>
+          <button
+            type="button"
+            aria-pressed={presenceFilter === 'present'}
+            onClick={() => setPresenceFilter('present')}
+          >
+            Present ({counts.present})
+          </button>
+        </div>
       </div>
 
       {showWalkIn && (
@@ -355,7 +450,7 @@ export function CheckInScreen({
                 type="text"
                 value={walkInStudentNumber}
                 onChange={(e) => setWalkInStudentNumber(e.target.value)}
-                placeholder="Generated if blank"
+                placeholder="Generated if left blank"
               />
             </div>
 
@@ -366,7 +461,7 @@ export function CheckInScreen({
                 type="text"
                 value={walkInFood}
                 onChange={(e) => setWalkInFood(e.target.value)}
-                placeholder="Vegetarian, Non-Vegetarian, Vegan..."
+                placeholder="Vegetarian, Non-Vegetarian, Vegan"
               />
             </div>
 
@@ -383,10 +478,10 @@ export function CheckInScreen({
             <div className="row">
               <button
                 type="submit"
-                className="btn-primary"
+                className="btn-present"
                 disabled={savingWalkIn || !walkInName.trim()}
               >
-                {savingWalkIn ? 'Saving...' : 'Save and mark present'}
+                {savingWalkIn ? 'Saving...' : 'Save and check in'}
               </button>
               <button type="button" onClick={() => setShowWalkIn(false)}>
                 Cancel
@@ -397,37 +492,115 @@ export function CheckInScreen({
       )}
 
       {loading ? (
-        <div className="empty-state">Loading attendees...</div>
+        <div className="empty-state">
+          <p className="empty-state-title">Loading attendees...</p>
+        </div>
+      ) : attendees.length === 0 ? (
+        <div className="empty-state">
+          <p className="empty-state-title">No attendees imported yet</p>
+          <p className="empty-state-body">
+            {isAdmin
+              ? 'Import a registration sheet in Admin, or add a walk-in right now.'
+              : 'Ask your event admin to import the list, or add a walk-in below.'}
+          </p>
+          <div className="row">
+            {isAdmin && onGoToImport && (
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={onGoToImport}
+              >
+                Import attendees
+              </button>
+            )}
+            <button type="button" onClick={() => openWalkInWithPrefill()}>
+              Add walk-in
+            </button>
+          </div>
+        </div>
       ) : filtered.length === 0 ? (
         <div className="empty-state">
-          {attendees.length === 0
-            ? 'No attendees imported for this event yet.'
-            : 'No attendees match your search or filter.'}
+          <p className="empty-state-title">
+            {query.trim()
+              ? `No attendee matches "${query.trim()}"`
+              : 'No attendees in this view'}
+          </p>
+          <p className="empty-state-body">
+            {query.trim()
+              ? 'Check the spelling or add them as a walk-in.'
+              : 'Switch the filter above to see the full list.'}
+          </p>
+          <div className="row">
+            {query.trim() && (
+              <button
+                type="button"
+                className="btn-present"
+                onClick={() => openWalkInWithPrefill(query)}
+              >
+                Add &ldquo;{query.trim()}&rdquo; as walk-in
+              </button>
+            )}
+            {(presenceFilter !== 'all' || drilldownFilter) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPresenceFilter('all');
+                  onClearDrilldown();
+                }}
+              >
+                Show all attendees
+              </button>
+            )}
+          </div>
         </div>
       ) : (
-        <div role="list" aria-label="Attendees">
+        <div className="attendee-list" role="list" aria-label="Attendees">
           {filtered.map((att) => {
             const isSaving = Boolean(pendingKeys[att.studentNumber]);
+            const isImportedAttendance =
+              att.present && att.checkedInBy === 'Imported';
+
             return (
               <div
                 key={att.studentNumber}
                 role="listitem"
-                className="attendee-row"
+                className={`attendee-row${att.present ? ' is-present' : ''}`}
               >
                 <div className="attendee-main">
                   <div className="attendee-name">
                     {att.name}
-                    {att.walkIn ? ' (Walk-in)' : ''}
+                    {att.walkIn && <span className="attendee-tag">Walk-in</span>}
                   </div>
                   <div className="attendee-meta">
                     <span>{att.studentNumber}</span>
-                    {att.foodPreference && <span>Food: {att.foodPreference}</span>}
+                    {att.foodPreference && <span>{att.foodPreference}</span>}
                   </div>
                   {att.present && (
                     <div className="attendee-status">
-                      Present
-                      {att.checkedInAt ? ` at ${formatCheckInTime(att.checkedInAt)}` : ''}
-                      {att.checkedInBy ? ` by ${att.checkedInBy}` : ''}
+                      <svg
+                        width="14"
+                        height="14"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M3 8.5L6.5 12L13 4.5"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                      <span>
+                        {isImportedAttendance
+                          ? 'Marked in sheet'
+                          : `Present${
+                              att.checkedInAt
+                                ? ` · ${formatCheckInTime(att.checkedInAt)}`
+                                : ''
+                            }${att.checkedInBy ? ` · ${att.checkedInBy}` : ''}`}
+                      </span>
                     </div>
                   )}
                 </div>
@@ -436,17 +609,18 @@ export function CheckInScreen({
                   {!att.present ? (
                     <button
                       type="button"
-                      className="btn-primary btn-present"
+                      className="btn-present checkin-action-btn"
                       disabled={isSaving}
                       onClick={() => void handleCheckIn(att)}
                     >
-                      {isSaving ? 'Saving...' : 'Present'}
+                      {isSaving ? 'Saving...' : 'Check in'}
                     </button>
                   ) : (
                     <button
                       type="button"
+                      className="btn-quiet"
                       disabled={isSaving}
-                      onClick={() => void handleUndo(att)}
+                      onClick={() => requestUndo(att)}
                     >
                       {isSaving ? 'Saving...' : 'Undo'}
                     </button>
@@ -456,6 +630,36 @@ export function CheckInScreen({
             );
           })}
         </div>
+      )}
+
+      {toast && (
+        <Toast
+          message={toast.message}
+          actionLabel={toast.attendee ? 'Undo' : undefined}
+          onAction={
+            toast.attendee ? () => requestUndo(toast.attendee!) : undefined
+          }
+          onDismiss={dismissToast}
+        />
+      )}
+
+      {confirmUndoTarget && (
+        <ConfirmDialog
+          title="Undo another volunteer's check-in?"
+          body={`${confirmUndoTarget.name} was checked in by ${
+            confirmUndoTarget.checkedInBy
+          }${
+            confirmUndoTarget.checkedInAt
+              ? ` at ${formatCheckInTime(confirmUndoTarget.checkedInAt)}`
+              : ''
+          }. Are you sure you want to mark them not arrived?`}
+          confirmLabel="Undo check-in"
+          cancelLabel="Keep present"
+          destructive
+          busy={Boolean(pendingKeys[confirmUndoTarget.studentNumber])}
+          onConfirm={() => void executeUndo(confirmUndoTarget)}
+          onCancel={() => setConfirmUndoTarget(null)}
+        />
       )}
     </div>
   );
