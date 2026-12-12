@@ -60,7 +60,6 @@ const schema = a.schema({
     .arguments({
       eventId: a.id().required(),
       studentNumber: a.string().required(),
-      volunteerName: a.string(),
     })
     .returns(a.ref('Attendee'))
     .authorization((allow) => [allow.groups(['Admin', 'Volunteer'])])
@@ -102,7 +101,6 @@ const schema = a.schema({
       studentNumber: a.string(),
       foodPreference: a.string(),
       gender: a.string(),
-      volunteerName: a.string(),
     })
     .returns(a.ref('Attendee'))
     .authorization((allow) => [allow.groups(['Admin', 'Volunteer'])])

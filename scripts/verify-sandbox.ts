@@ -223,6 +223,22 @@ async function main() {
     `Second volunteer received conflict message: "${failures[0].errors?.[0]?.message}"`
   );
 
+  // 2b. Forged volunteerName argument must be rejected by AppSync schema validation
+  const forgedNameRes = await graphqlRequest(
+    url,
+    vol1Token,
+    `mutation ForgedCheckIn($eventId: ID!, $studentNumber: String!) {
+      checkInAttendee(eventId: $eventId, studentNumber: $studentNumber, volunteerName: "Fake Admin") {
+        eventId studentNumber checkedInBy
+      }
+    }`,
+    { eventId, studentNumber: 'CS2024999' }
+  );
+  assert(
+    Boolean(forgedNameRes.errors?.length),
+    `Forged volunteerName argument rejected by AppSync: "${forgedNameRes.errors?.[0]?.message}"`
+  );
+
   // 3. Checking in a nonexistent student number must fail (no ghost record)
   const ghostRes = await graphqlRequest(url, vol1Token, checkInMutation, {
     eventId,
