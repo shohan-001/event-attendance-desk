@@ -66,8 +66,6 @@ flowchart TD
 
 ## Screenshots
 
-*(Add anonymized screenshots to [`docs/`](./docs/) using `sample/sample-registrations.csv` — never commit real student data.)*
-
 | Mobile Sign-in (360px) | Mobile Check-in (360px) |
 | :---: | :---: |
 | ![Mobile Sign-in](docs/signin-mobile.png) | ![Mobile Check-in](docs/checkin-mobile.png) |
