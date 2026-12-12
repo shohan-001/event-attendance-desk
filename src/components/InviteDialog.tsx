@@ -35,7 +35,7 @@ export function InviteDialog({ credential, onClose }: InviteDialogProps) {
     QRCode.toString(shareUrl, {
       type: 'svg',
       margin: 1,
-      width: 220,
+      width: 200,
       color: { dark: '#111827', light: '#ffffff' },
     })
       .then((svg) => {
@@ -84,40 +84,54 @@ export function InviteDialog({ credential, onClose }: InviteDialogProps) {
       }}
     >
       <div
-        className="dialog-panel"
+        className="dialog-panel dialog-structured"
         role="dialog"
         aria-modal="true"
         aria-labelledby="invite-dialog-title"
       >
-        <h2 id="invite-dialog-title">
-          {credential ? `Invite ${credential.email}` : 'Invite volunteers'}
-        </h2>
-        <p>
-          {credential
-            ? 'Scan this one-time QR or send the link. It pre-fills their email and temporary password, and stops working once they set their own password.'
-            : 'Scan this QR code or share the link to open Attendance Desk. This general link contains no password.'}
-        </p>
-
-        <div
-          className="qr-box"
-          aria-label="QR code for Attendance Desk invite link"
-          dangerouslySetInnerHTML={{ __html: svgMarkup }}
-        />
-
-        <div className="field">
-          <label htmlFor="invite-app-url">
-            {credential ? 'One-time setup link' : 'App link'}
-          </label>
-          <input
-            id="invite-app-url"
-            type="text"
-            readOnly
-            value={shareUrl}
-            onFocus={(e) => e.currentTarget.select()}
-          />
+        <div className="dialog-header">
+          <h2 id="invite-dialog-title">
+            {credential ? 'One-time invite' : 'Invite volunteers'}
+          </h2>
+          <button
+            type="button"
+            className="btn-quiet"
+            aria-label="Close"
+            onClick={onClose}
+            style={{ minWidth: '44px', padding: '0 10px' }}
+          >
+            Close
+          </button>
         </div>
 
-        <div className="dialog-actions">
+        <div className="dialog-body">
+          <p className="muted" style={{ marginTop: 0, marginBottom: '12px' }}>
+            {credential
+              ? `Scan this one-time QR or send the link for ${credential.email}. It pre-fills their sign-in and stops working once they set their own password.`
+              : 'Scan this QR code or share the link to open Attendance Desk. This general link contains no password.'}
+          </p>
+
+          <div
+            className="qr-box"
+            aria-label="QR code for Attendance Desk invite link"
+            dangerouslySetInnerHTML={{ __html: svgMarkup }}
+          />
+
+          <div className="field" style={{ marginBottom: 0 }}>
+            <label htmlFor="invite-app-url">
+              {credential ? 'One-time setup link' : 'App link'}
+            </label>
+            <input
+              id="invite-app-url"
+              type="text"
+              readOnly
+              value={shareUrl}
+              onFocus={(e) => e.currentTarget.select()}
+            />
+          </div>
+        </div>
+
+        <div className="dialog-footer">
           <button
             type="button"
             onClick={() => void copyText(shareUrl, 'link')}
