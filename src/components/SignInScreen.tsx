@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   confirmResetPassword,
   confirmSignIn,
@@ -110,6 +110,35 @@ export function SignInScreen({ onSignedIn }: SignInScreenProps) {
 
   const emailRef = useRef<HTMLInputElement | null>(null);
   const passwordRef = useRef<HTMLInputElement | null>(null);
+
+  // Read one-time #invite=... hash fragment (never sent to servers), pre-fill, and immediately clear URL hash
+  useEffect(() => {
+    const hash = window.location.hash;
+    if (!hash.startsWith('#invite=')) return;
+    try {
+      const encoded = hash.slice('#invite='.length).replace(/-/g, '+').replace(/_/g, '/');
+      const padded = encoded + '='.repeat((4 - (encoded.length % 4)) % 4);
+      const binary = atob(padded);
+      const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+      const parsed = JSON.parse(new TextDecoder().decode(bytes)) as {
+        e?: string;
+        p?: string;
+      };
+      if (parsed.e && parsed.p) {
+        setEmail(parsed.e);
+        setPassword(parsed.p);
+        setInfo('Invite link loaded. Tap Sign in to set your own password.');
+      }
+    } catch {
+      // Ignore malformed invite hash
+    } finally {
+      window.history.replaceState(
+        null,
+        '',
+        window.location.pathname + window.location.search
+      );
+    }
+  }, []);
 
   function clearFeedback() {
     setError(null);

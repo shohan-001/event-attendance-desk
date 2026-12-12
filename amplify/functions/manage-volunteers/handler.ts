@@ -72,33 +72,18 @@ function getAttr(attrs: AttributeType[] | undefined, name: string): string {
 }
 
 function generateTemporaryPassword(): string {
-  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
-  const lower = 'abcdefghijkmnopqrstuvwxyz';
-  const digits = '23456789';
-  const symbols = '!@#$%^&*';
-  const all = upper + lower + digits + symbols;
-
-  const bytes = randomBytes(16);
-  const chars = [
-    upper[bytes[0] % upper.length],
-    lower[bytes[1] % lower.length],
-    digits[bytes[2] % digits.length],
-    symbols[bytes[3] % symbols.length],
+  const words = [
+    'Blue', 'Mint', 'Pine', 'Gold', 'Ruby', 'Jade', 'Sage', 'Wave',
+    'Peak', 'Star', 'Lake', 'Leaf', 'Wind', 'Rain', 'Moon', 'Dawn',
+    'Desk', 'Hall', 'Gate', 'Lamp', 'Book', 'Bell', 'Card', 'Note',
   ];
-
-  for (let i = 4; i < 12; i += 1) {
-    chars.push(all[bytes[i] % all.length]);
-  }
-
-  // Deterministic Fisher-Yates shuffle using remaining random bytes
-  for (let i = chars.length - 1; i > 0; i -= 1) {
-    const j = bytes[(i + 4) % bytes.length] % (i + 1);
-    const tmp = chars[i];
-    chars[i] = chars[j];
-    chars[j] = tmp;
-  }
-
-  return chars.join('');
+  const symbols = '!@#$';
+  const bytes = randomBytes(6);
+  const w1 = words[bytes[0] % words.length];
+  const w2 = words[bytes[1] % words.length];
+  const num = String(10 + ((bytes[2] * 256 + bytes[3]) % 90));
+  const sym = symbols[bytes[4] % symbols.length];
+  return `${w1}${num}${sym}${w2}`;
 }
 
 async function getRoleForUser(userPoolId: string, username: string): Promise<string> {

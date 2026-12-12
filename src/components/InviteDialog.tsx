@@ -1,21 +1,41 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 
+export interface InviteCredential {
+  email: string;
+  password: string;
+}
+
 interface InviteDialogProps {
+  credential?: InviteCredential | null;
   onClose: () => void;
 }
 
-export function InviteDialog({ onClose }: InviteDialogProps) {
-  const appUrl = window.location.origin;
+function encodeInviteHash(cred: InviteCredential): string {
+  const json = JSON.stringify({ e: cred.email, p: cred.password });
+  const bytes = new TextEncoder().encode(json);
+  let binary = '';
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+export function InviteDialog({ credential, onClose }: InviteDialogProps) {
+  const baseUrl = window.location.origin;
+
+  const shareUrl = useMemo(() => {
+    if (!credential) return baseUrl;
+    return `${baseUrl}/#invite=${encodeInviteHash(credential)}`;
+  }, [baseUrl, credential]);
+
   const [svgMarkup, setSvgMarkup] = useState<string>('');
-  const [copied, setCopied] = useState(false);
+  const [copiedType, setCopiedType] = useState<null | 'link' | 'message'>(null);
 
   useEffect(() => {
     let active = true;
-    QRCode.toString(appUrl, {
+    QRCode.toString(shareUrl, {
       type: 'svg',
       margin: 1,
-      width: 200,
+      width: 220,
       color: { dark: '#111827', light: '#ffffff' },
     })
       .then((svg) => {
@@ -25,7 +45,7 @@ export function InviteDialog({ onClose }: InviteDialogProps) {
     return () => {
       active = false;
     };
-  }, [appUrl]);
+  }, [shareUrl]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -35,15 +55,25 @@ export function InviteDialog({ onClose }: InviteDialogProps) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
 
-  async function handleCopy() {
+  async function copyText(text: string, type: 'link' | 'message') {
     try {
-      await navigator.clipboard.writeText(appUrl);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2500);
+      await navigator.clipboard.writeText(text);
+      setCopiedType(type);
+      window.setTimeout(() => setCopiedType(null), 2500);
     } catch {
-      // Fallback ignored; URL input is selectable
+      // Fallback ignored; input is selectable
     }
   }
+
+  const inviteMessage = credential
+    ? [
+        'Attendance Desk sign-in:',
+        shareUrl,
+        `Email: ${credential.email}`,
+        `Temporary password: ${credential.password}`,
+        '(Tap the link to pre-fill and set your own password.)',
+      ].join('\n')
+    : `Open Attendance Desk:\n${baseUrl}`;
 
   return (
     <div
@@ -59,33 +89,49 @@ export function InviteDialog({ onClose }: InviteDialogProps) {
         aria-modal="true"
         aria-labelledby="invite-dialog-title"
       >
-        <h2 id="invite-dialog-title">Invite volunteers</h2>
+        <h2 id="invite-dialog-title">
+          {credential ? `Invite ${credential.email}` : 'Invite volunteers'}
+        </h2>
         <p>
-          Scan this QR code or share the link to open Attendance Desk. The QR
-          code contains only the app link—no password.
+          {credential
+            ? 'Scan this one-time QR or send the link. It pre-fills their email and temporary password, and stops working once they set their own password.'
+            : 'Scan this QR code or share the link to open Attendance Desk. This general link contains no password.'}
         </p>
 
         <div
           className="qr-box"
-          aria-label="QR code for Attendance Desk link"
+          aria-label="QR code for Attendance Desk invite link"
           dangerouslySetInnerHTML={{ __html: svgMarkup }}
         />
 
         <div className="field">
-          <label htmlFor="invite-app-url">App link</label>
+          <label htmlFor="invite-app-url">
+            {credential ? 'One-time setup link' : 'App link'}
+          </label>
           <input
             id="invite-app-url"
             type="text"
             readOnly
-            value={appUrl}
+            value={shareUrl}
             onFocus={(e) => e.currentTarget.select()}
           />
         </div>
 
         <div className="dialog-actions">
-          <button type="button" onClick={() => void handleCopy()}>
-            {copied ? 'Link copied' : 'Copy link'}
+          <button
+            type="button"
+            onClick={() => void copyText(shareUrl, 'link')}
+          >
+            {copiedType === 'link' ? 'Link copied' : 'Copy link'}
           </button>
+          {credential && (
+            <button
+              type="button"
+              onClick={() => void copyText(inviteMessage, 'message')}
+            >
+              {copiedType === 'message' ? 'Message copied' : 'Copy message'}
+            </button>
+          )}
           <button type="button" className="btn-primary" onClick={onClose}>
             Done
           </button>

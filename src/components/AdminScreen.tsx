@@ -31,6 +31,8 @@ import type {
   UserProfile,
 } from '../types/models';
 
+import type { InviteCredential } from './InviteDialog';
+
 interface AdminScreenProps {
   event: EventRecord;
   profile: UserProfile;
@@ -38,7 +40,7 @@ interface AdminScreenProps {
   onEventUpdated: (event: EventRecord) => void;
   onEventDeleted: () => void;
   onRefetch: () => Promise<void>;
-  onOpenInvite: () => void;
+  onOpenInvite: (credential?: InviteCredential) => void;
 }
 
 type AdminSection = 'import' | 'export' | 'volunteers' | 'danger';
@@ -1116,8 +1118,17 @@ export function AdminScreen({
                 >
                   Copy password
                 </button>
-                <button type="button" onClick={onOpenInvite}>
-                  Show Invite QR
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() =>
+                    onOpenInvite({
+                      email: issuedCredential.email,
+                      password: issuedCredential.password,
+                    })
+                  }
+                >
+                  Show one-time QR &amp; link
                 </button>
                 <button
                   type="button"
@@ -1133,8 +1144,8 @@ export function AdminScreen({
           <section className="section">
             <div className="row-between" style={{ marginBottom: '12px' }}>
               <h2 style={{ margin: 0 }}>Add volunteer</h2>
-              <button type="button" onClick={onOpenInvite}>
-                Invite QR &amp; link
+              <button type="button" onClick={() => onOpenInvite()}>
+                App QR &amp; link
               </button>
             </div>
 

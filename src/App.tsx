@@ -14,7 +14,7 @@ import { EventListScreen } from './components/EventListScreen';
 import { CheckInScreen } from './components/CheckInScreen';
 import { SummaryScreen } from './components/SummaryScreen';
 import { HelpDialog } from './components/HelpDialog';
-import { InviteDialog } from './components/InviteDialog';
+import { InviteDialog, type InviteCredential } from './components/InviteDialog';
 import type {
   ActiveDrilldownFilter,
   EventRecord,
@@ -179,7 +179,7 @@ function EventWorkspace({
   profile: UserProfile;
   onBack: () => void;
   onEventUpdated: (ev: EventRecord) => void;
-  onOpenInvite: () => void;
+  onOpenInvite: (credential?: InviteCredential) => void;
 }) {
   const [tab, setTab] = useState<EventTab>('checkin');
   const [drilldownFilter, setDrilldownFilter] =
@@ -351,6 +351,13 @@ export function App() {
   const [showHelp, setShowHelp] = useState(false);
   const [isFirstVisitGuide, setIsFirstVisitGuide] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
+  const [inviteCredential, setInviteCredential] =
+    useState<InviteCredential | null>(null);
+
+  function openInviteDialog(credential?: InviteCredential) {
+    setInviteCredential(credential ?? null);
+    setShowInvite(true);
+  }
 
   const refreshProfile = useCallback(async () => {
     setCheckingAuth(true);
@@ -463,7 +470,7 @@ export function App() {
               setIsFirstVisitGuide(false);
               setShowHelp(true);
             }}
-            onOpenInvite={() => setShowInvite(true)}
+            onOpenInvite={() => openInviteDialog()}
             onSignOut={() => void handleSignOut()}
           />
         </div>
@@ -487,7 +494,7 @@ export function App() {
           profile={profile}
           onBack={() => setSelectedEvent(null)}
           onEventUpdated={(updated) => setSelectedEvent(updated)}
-          onOpenInvite={() => setShowInvite(true)}
+          onOpenInvite={(cred) => openInviteDialog(cred)}
         />
       )}
 
@@ -495,7 +502,15 @@ export function App() {
         <HelpDialog firstVisit={isFirstVisitGuide} onClose={handleCloseHelp} />
       )}
 
-      {showInvite && <InviteDialog onClose={() => setShowInvite(false)} />}
+      {showInvite && (
+        <InviteDialog
+          credential={inviteCredential}
+          onClose={() => {
+            setShowInvite(false);
+            setInviteCredential(null);
+          }}
+        />
+      )}
     </div>
   );
 }
