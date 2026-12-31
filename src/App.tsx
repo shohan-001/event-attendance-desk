@@ -9,6 +9,7 @@ import {
 import { signOut } from 'aws-amplify/auth';
 import { isAmplifyConfigured, loadUserProfile } from './lib/amplify';
 import { useEventAttendees } from './hooks/useEventAttendees';
+import { useTheme, type ThemeMode } from './hooks/useTheme';
 import { SignInScreen } from './components/SignInScreen';
 import { EventListScreen } from './components/EventListScreen';
 import { CheckInScreen } from './components/CheckInScreen';
@@ -37,14 +38,55 @@ function getFirstName(profile: UserProfile): string {
   return raw.split(/\s+/)[0] || raw;
 }
 
+function ThemeToggle({
+  theme,
+  onToggle,
+}: {
+  theme: ThemeMode;
+  onToggle: () => void;
+}) {
+  const isDark = theme === 'dark';
+  return (
+    <button
+      type="button"
+      className="btn-icon"
+      onClick={onToggle}
+      aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+      title={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+    >
+      {isDark ? (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle cx="12" cy="12" r="4" stroke="currentColor" strokeWidth="1.5" />
+          <path
+            d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+          />
+        </svg>
+      ) : (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path
+            d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      )}
+    </button>
+  );
+}
+
 function TabIcon({ tab }: { tab: EventTab }) {
   if (tab === 'checkin') {
     return (
-      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
         <path
           d="M4 10.5L8 14.5L16 6"
           stroke="currentColor"
-          strokeWidth="1.8"
+          strokeWidth="1.5"
           strokeLinecap="round"
           strokeLinejoin="round"
         />
@@ -53,20 +95,20 @@ function TabIcon({ tab }: { tab: EventTab }) {
   }
   if (tab === 'summary') {
     return (
-      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-        <rect x="3" y="10" width="3" height="7" stroke="currentColor" strokeWidth="1.6" />
-        <rect x="8.5" y="6" width="3" height="11" stroke="currentColor" strokeWidth="1.6" />
-        <rect x="14" y="3" width="3" height="14" stroke="currentColor" strokeWidth="1.6" />
+      <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+        <rect x="3" y="10" width="3" height="7" rx="0.5" stroke="currentColor" strokeWidth="1.5" />
+        <rect x="8.5" y="6" width="3" height="11" rx="0.5" stroke="currentColor" strokeWidth="1.5" />
+        <rect x="14" y="3" width="3" height="14" rx="0.5" stroke="currentColor" strokeWidth="1.5" />
       </svg>
     );
   }
   return (
-    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-      <circle cx="10" cy="10" r="3" stroke="currentColor" strokeWidth="1.6" />
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <circle cx="10" cy="10" r="3" stroke="currentColor" strokeWidth="1.5" />
       <path
         d="M10 3V5M10 15V17M3 10H5M15 10H17M5.1 5.1L6.5 6.5M13.5 13.5L14.9 14.9M14.9 5.1L13.5 6.5M6.5 13.5L5.1 14.9"
         stroke="currentColor"
-        strokeWidth="1.6"
+        strokeWidth="1.5"
         strokeLinecap="round"
       />
     </svg>
@@ -119,7 +161,7 @@ function AccountMenu({
           <path
             d="M4 6L8 10L12 6"
             stroke="currentColor"
-            strokeWidth="1.8"
+            strokeWidth="1.5"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
@@ -171,15 +213,23 @@ function AccountMenu({
 function EventWorkspace({
   event,
   profile,
+  theme,
+  onToggleTheme,
   onBack,
   onEventUpdated,
+  onOpenHelp,
   onOpenInvite,
+  onSignOut,
 }: {
   event: EventRecord;
   profile: UserProfile;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
   onBack: () => void;
   onEventUpdated: (ev: EventRecord) => void;
+  onOpenHelp: () => void;
   onOpenInvite: (credential?: InviteCredential) => void;
+  onSignOut: () => void;
 }) {
   const [tab, setTab] = useState<EventTab>('checkin');
   const [drilldownFilter, setDrilldownFilter] =
@@ -199,8 +249,88 @@ function EventWorkspace({
     setTab('checkin');
   }
 
+  const syncLabel =
+    connectionStatus === 'connected'
+      ? 'Live synced'
+      : connectionStatus === 'offline'
+        ? 'Offline'
+        : 'Reconnecting';
+  const isSynced = connectionStatus === 'connected';
+
   return (
     <>
+      <header className="topbar">
+        <div className="topbar-left">
+          <button
+            type="button"
+            className="brand-mark"
+            onClick={onBack}
+            aria-label="Back to events"
+            title="All events"
+          >
+            <span className="brand-mark-dot" />
+          </button>
+          <div className="topbar-title-stack">
+            <div className="topbar-title-group">
+              <h1 className="topbar-brand-name">{event.name}</h1>
+              <div className="topbar-event-crumb">
+                <span className="topbar-crumb-sep" aria-hidden="true">|</span>
+                <span className="topbar-event-date">{event.date}</span>
+              </div>
+            </div>
+            <div className="topbar-mobile-sync" role="status" aria-live="polite">
+              <span className={`live-dot${isSynced ? '' : ' is-warn'}`} aria-hidden="true" />
+              <span>{syncLabel}</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="topbar-actions">
+          <div className="live-indicator" role="status" aria-live="polite">
+            <span className={`live-dot${isSynced ? '' : ' is-warn'}`} aria-hidden="true" />
+            <span>{syncLabel}</span>
+          </div>
+
+          <nav className="topbar-tabs" role="tablist" aria-label="Event views">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'checkin'}
+              onClick={() => setTab('checkin')}
+            >
+              Check-in
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'summary'}
+              onClick={() => setTab('summary')}
+            >
+              Summary
+            </button>
+            {profile.isAdmin && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'admin'}
+                onClick={() => setTab('admin')}
+              >
+                Admin
+              </button>
+            )}
+          </nav>
+
+          <ThemeToggle theme={theme} onToggle={onToggleTheme} />
+
+          <AccountMenu
+            profile={profile}
+            onOpenHelp={onOpenHelp}
+            onOpenInvite={() => onOpenInvite()}
+            onSignOut={onSignOut}
+          />
+        </div>
+      </header>
+
       {connectionStatus !== 'connected' && (
         <div className="connection-bar" role="status" aria-live="polite">
           <span>
@@ -215,51 +345,28 @@ function EventWorkspace({
       )}
 
       <main className="main-container has-bottom-nav">
-        <div className="event-header">
-          <div className="event-header-left">
+        <div className="event-subbar">
+          <div className="event-subbar-left">
             <button
               type="button"
               className="btn-quiet"
+              style={{ minHeight: '36px', padding: '0 12px' }}
               onClick={onBack}
-              style={{ padding: '0 12px' }}
             >
-              Events
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M10 4L6 8L10 12"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              <span>Events</span>
             </button>
-            <div style={{ minWidth: 0 }}>
-              <h2 className="event-header-title">{event.name}</h2>
-              <div className="event-header-date">{event.date}</div>
-            </div>
+            <span className="event-subbar-date">{event.date}</span>
           </div>
         </div>
-
-        <nav className="desktop-tabs" role="tablist" aria-label="Event views">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'checkin'}
-            onClick={() => setTab('checkin')}
-          >
-            Check-in
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'summary'}
-            onClick={() => setTab('summary')}
-          >
-            Summary
-          </button>
-          {profile.isAdmin && (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'admin'}
-              onClick={() => setTab('admin')}
-            >
-              Admin
-            </button>
-          )}
-        </nav>
 
         {tab === 'checkin' && (
           <CheckInScreen
@@ -345,6 +452,7 @@ function EventWorkspace({
 }
 
 export function App() {
+  const { theme, toggleTheme } = useTheme();
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [selectedEvent, setSelectedEvent] = useState<EventRecord | null>(null);
@@ -403,6 +511,9 @@ export function App() {
   if (!isAmplifyConfigured) {
     return (
       <div className="auth-page">
+        <div className="auth-theme-corner">
+          <ThemeToggle theme={theme} onToggle={toggleTheme} />
+        </div>
         <main className="auth-card">
           <div className="auth-header">
             <h1>Backend not configured</h1>
@@ -427,17 +538,28 @@ export function App() {
   }
 
   if (!profile) {
-    return <SignInScreen onSignedIn={refreshProfile} />;
+    return (
+      <>
+        <div className="auth-theme-corner">
+          <ThemeToggle theme={theme} onToggle={toggleTheme} />
+        </div>
+        <SignInScreen onSignedIn={refreshProfile} />
+      </>
+    );
   }
 
   if (!profile.isVolunteer && !profile.isAdmin) {
     return (
       <div className="app-shell">
         <header className="topbar">
-          <div className="topbar-title">
-            <h1>Attendance Desk</h1>
+          <div className="topbar-left">
+            <span className="brand-mark" aria-hidden="true">
+              <span className="brand-mark-dot" />
+            </span>
+            <h1 className="topbar-brand-name">Attendance Desk</h1>
           </div>
           <div className="topbar-actions">
+            <ThemeToggle theme={theme} onToggle={toggleTheme} />
             <button
               type="button"
               className="btn-quiet"
@@ -459,42 +581,55 @@ export function App() {
 
   return (
     <div className="app-shell">
-      <header className="topbar">
-        <div className="topbar-title">
-          <h1>Attendance Desk</h1>
-        </div>
-        <div className="topbar-actions">
-          <AccountMenu
-            profile={profile}
-            onOpenHelp={() => {
-              setIsFirstVisitGuide(false);
-              setShowHelp(true);
-            }}
-            onOpenInvite={() => openInviteDialog()}
-            onSignOut={() => void handleSignOut()}
-          />
-        </div>
-      </header>
-
       {!selectedEvent ? (
-        <main className="main-container">
-          <EventListScreen
-            profile={profile}
-            autoEnterSingleActive
-            onSelectEvent={(ev) => setSelectedEvent(ev)}
-            onOpenInstallHelp={() => {
-              setIsFirstVisitGuide(false);
-              setShowHelp(true);
-            }}
-          />
-        </main>
+        <>
+          <header className="topbar">
+            <div className="topbar-left">
+              <span className="brand-mark" aria-hidden="true">
+                <span className="brand-mark-dot" />
+              </span>
+              <h1 className="topbar-brand-name">Attendance Desk</h1>
+            </div>
+            <div className="topbar-actions">
+              <ThemeToggle theme={theme} onToggle={toggleTheme} />
+              <AccountMenu
+                profile={profile}
+                onOpenHelp={() => {
+                  setIsFirstVisitGuide(false);
+                  setShowHelp(true);
+                }}
+                onOpenInvite={() => openInviteDialog()}
+                onSignOut={() => void handleSignOut()}
+              />
+            </div>
+          </header>
+
+          <main className="main-container">
+            <EventListScreen
+              profile={profile}
+              autoEnterSingleActive
+              onSelectEvent={(ev) => setSelectedEvent(ev)}
+              onOpenInstallHelp={() => {
+                setIsFirstVisitGuide(false);
+                setShowHelp(true);
+              }}
+            />
+          </main>
+        </>
       ) : (
         <EventWorkspace
           event={selectedEvent}
           profile={profile}
+          theme={theme}
+          onToggleTheme={toggleTheme}
           onBack={() => setSelectedEvent(null)}
           onEventUpdated={(updated) => setSelectedEvent(updated)}
+          onOpenHelp={() => {
+            setIsFirstVisitGuide(false);
+            setShowHelp(true);
+          }}
           onOpenInvite={(cred) => openInviteDialog(cred)}
+          onSignOut={() => void handleSignOut()}
         />
       )}
 

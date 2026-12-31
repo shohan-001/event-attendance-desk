@@ -1,6 +1,16 @@
-import { useCallback, useMemo, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useMemo,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+} from 'react';
 import { getDataClient, getIdToken } from '../lib/amplify';
-import { normalizeStudentNumber } from '../lib/normalize';
+import {
+  normalizeFoodCategory,
+  normalizeStudentNumber,
+} from '../lib/normalize';
+import { useAnimatedNumber } from '../hooks/useAnimatedNumber';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Toast } from './Toast';
 import type {
@@ -33,6 +43,25 @@ function formatCheckInTime(iso: string | null | undefined): string {
 function looksLikeStudentId(text: string): boolean {
   const trimmed = text.trim();
   return trimmed.length >= 3 && /\d/.test(trimmed) && !/\s/.test(trimmed);
+}
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '??';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function getDietDotClass(food: string | null | undefined): string {
+  const lower = (food ?? '').trim().toLowerCase();
+  if (!lower) return '';
+  if (lower.includes('vegan')) return 'is-vegan';
+  if (lower.includes('non-veg') || lower.includes('non veg') || lower.includes('chicken') || lower.includes('meat')) {
+    return 'is-nonveg';
+  }
+  if (lower.includes('veg')) return 'is-veg';
+  if (lower.includes('halal')) return 'is-halal';
+  return '';
 }
 
 export function CheckInScreen({
@@ -72,16 +101,48 @@ export function CheckInScreen({
 
   const counts = useMemo(() => {
     let present = 0;
+    let walkIns = 0;
+    const mealMap = new Map<string, { label: string; present: number; total: number }>();
+
     for (const a of attendees) {
       if (a.present) present += 1;
+      if (a.walkIn) walkIns += 1;
+
+      const cat = normalizeFoodCategory(a.foodPreference);
+      const entry = mealMap.get(cat) ?? { label: cat, present: 0, total: 0 };
+      entry.total += 1;
+      if (a.present) entry.present += 1;
+      mealMap.set(cat, entry);
     }
+
+    const mealRows = Array.from(mealMap.values()).sort((a, b) => {
+      if (a.label === 'Other') return 1;
+      if (b.label === 'Other') return -1;
+      if (a.label === 'Unspecified') return 1;
+      if (b.label === 'Unspecified') return -1;
+      return b.total - a.total || a.label.localeCompare(b.label);
+    });
+
+    const total = attendees.length;
+    const notArrived = total - present;
+    const pct = total > 0 ? Math.round((present / total) * 100) : 0;
+
     return {
-      all: attendees.length,
+      all: total,
       present,
-      notArrived: attendees.length - present,
-      pct: attendees.length > 0 ? Math.round((present / attendees.length) * 100) : 0,
+      notArrived,
+      registered: total - walkIns,
+      walkIns,
+      pct,
+      remainingPct: total > 0 ? 100 - pct : 0,
+      progressRatio: total > 0 ? present / total : 0,
+      mealRows,
     };
   }, [attendees]);
+
+  const animatedPresent = useAnimatedNumber(counts.present);
+  const animatedNotArrived = useAnimatedNumber(counts.notArrived);
+  const animatedPct = useAnimatedNumber(counts.pct);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -164,7 +225,10 @@ export function CheckInScreen({
     } catch (err) {
       setNotice({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Check-in failed. Check your connection and try again.',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Check-in failed. Check your connection and try again.',
       });
     } finally {
       setPendingKeys((p) => {
@@ -308,329 +372,411 @@ export function CheckInScreen({
   }
 
   return (
-    <div>
-      {error && (
-        <div className="banner banner-error" role="alert">
-          {error}
-        </div>
-      )}
+    <div className="checkin-desk-grid">
+      <div className="checkin-primary-col">
+        {error && (
+          <div className="banner banner-error" role="alert" style={{ marginBottom: 0 }}>
+            {error}
+          </div>
+        )}
 
-      {notice && (
-        <div
-          className={`banner ${
-            notice.type === 'ok'
-              ? 'banner-ok'
-              : notice.type === 'warn'
-                ? 'banner-warn'
-                : 'banner-error'
-          }`}
-          role="status"
-        >
-          {notice.text}
-        </div>
-      )}
-
-      {drilldownFilter && (
-        <div className="active-filter-bar">
-          <span>
-            Filter: <strong>{drilldownFilter.label}</strong>
-          </span>
-          <button type="button" onClick={onClearDrilldown}>
-            Clear filter
-          </button>
-        </div>
-      )}
-
-      <div className="checkin-sticky">
-        <div className="progress-header">
-          <span className="progress-text">
-            {counts.present} of {counts.all} present
-          </span>
-          <button
-            type="button"
-            className="btn-quiet"
-            style={{ minHeight: '36px', padding: '0 12px' }}
-            onClick={() =>
-              showWalkIn ? setShowWalkIn(false) : openWalkInWithPrefill()
-            }
-            aria-expanded={showWalkIn}
+        {notice && (
+          <div
+            className={`banner ${
+              notice.type === 'ok'
+                ? 'banner-ok'
+                : notice.type === 'warn'
+                  ? 'banner-warn'
+                  : 'banner-error'
+            }`}
+            role="status"
+            style={{ marginBottom: 0 }}
           >
-            {showWalkIn ? 'Close walk-in' : 'Add walk-in'}
-          </button>
-        </div>
+            {notice.text}
+          </div>
+        )}
 
-        <div
-          className="progress-track"
-          role="progressbar"
-          aria-valuenow={counts.present}
-          aria-valuemin={0}
-          aria-valuemax={counts.all}
-          aria-label="Attendance progress"
-        >
-          <div className="progress-fill" style={{ width: `${counts.pct}%` }} />
-        </div>
+        {drilldownFilter && (
+          <div className="active-filter-bar" style={{ marginBottom: 0 }}>
+            <span>
+              Filter: <strong>{drilldownFilter.label}</strong>
+            </span>
+            <button type="button" onClick={onClearDrilldown}>
+              Clear filter
+            </button>
+          </div>
+        )}
 
-        <div className="search-wrap">
-          <span className="search-icon" aria-hidden="true">
-            <svg width="18" height="18" viewBox="0 0 20 20" fill="none">
-              <circle cx="9" cy="9" r="6" stroke="currentColor" strokeWidth="1.75" />
-              <path
-                d="M13.5 13.5L17.5 17.5"
-                stroke="currentColor"
-                strokeWidth="1.75"
-                strokeLinecap="round"
-              />
-            </svg>
-          </span>
-          <input
-            id="attendee-search"
-            type="search"
-            className={query ? 'has-value' : undefined}
-            aria-label="Search name or student number"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Name or student no."
-            autoComplete="off"
-          />
-          {query && (
+        <section className="desk-controls-card" aria-label="Check-in controls">
+          <div className="progress-header">
+            <div className="progress-figures">
+              <span className="progress-ratio">
+                {animatedPresent}
+                <span className="progress-ratio-sep">/</span>
+                {counts.all}
+              </span>
+              <span className="progress-pct">{animatedPct}% present</span>
+            </div>
             <button
               type="button"
-              className="search-clear"
-              onClick={() => setQuery('')}
+              className="btn-quiet"
+              style={{ minHeight: '38px', padding: '0 14px' }}
+              onClick={() =>
+                showWalkIn ? setShowWalkIn(false) : openWalkInWithPrefill()
+              }
+              aria-expanded={showWalkIn}
             >
-              Clear
+              {showWalkIn ? 'Close walk-in' : 'Add walk-in'}
             </button>
-          )}
-        </div>
+          </div>
 
-        <div className="segmented" role="group" aria-label="Attendance filter">
-          <button
-            type="button"
-            aria-pressed={presenceFilter === 'all'}
-            onClick={() => setPresenceFilter('all')}
+          <div
+            className="progress-track"
+            role="progressbar"
+            aria-valuenow={counts.present}
+            aria-valuemin={0}
+            aria-valuemax={counts.all}
+            aria-label="Attendance progress"
           >
-            All ({counts.all})
-          </button>
-          <button
-            type="button"
-            aria-pressed={presenceFilter === 'not_arrived'}
-            onClick={() => setPresenceFilter('not_arrived')}
-          >
-            Not arrived ({counts.notArrived})
-          </button>
-          <button
-            type="button"
-            aria-pressed={presenceFilter === 'present'}
-            onClick={() => setPresenceFilter('present')}
-          >
-            Present ({counts.present})
-          </button>
-        </div>
+            <div
+              className="progress-fill"
+              style={{ '--progress': counts.progressRatio } as CSSProperties}
+            />
+          </div>
+
+          <div className="controls-bar">
+            <div className="search-wrap">
+              <span className="search-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 20 20" fill="none">
+                  <circle cx="9" cy="9" r="6" stroke="currentColor" strokeWidth="1.5" />
+                  <path
+                    d="M13.5 13.5L17.5 17.5"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              </span>
+              <input
+                id="attendee-search"
+                type="search"
+                className={query ? 'has-value' : undefined}
+                aria-label="Search name or student number"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Name or student no."
+                autoComplete="off"
+              />
+              {query && (
+                <button
+                  type="button"
+                  className="search-clear"
+                  onClick={() => setQuery('')}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+
+            <div className="segmented" role="group" aria-label="Attendance filter">
+              <button
+                type="button"
+                aria-pressed={presenceFilter === 'all'}
+                onClick={() => setPresenceFilter('all')}
+              >
+                All {counts.all}
+              </button>
+              <button
+                type="button"
+                aria-pressed={presenceFilter === 'not_arrived'}
+                onClick={() => setPresenceFilter('not_arrived')}
+              >
+                Not arrived {counts.notArrived}
+              </button>
+              <button
+                type="button"
+                aria-pressed={presenceFilter === 'present'}
+                onClick={() => setPresenceFilter('present')}
+              >
+                Present {counts.present}
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {showWalkIn && (
+          <section className="section" style={{ marginBottom: 0 }}>
+            <h2>Add walk-in</h2>
+            <form onSubmit={handleAddWalkIn} className="stack">
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label htmlFor="walkin-name">Full name (required)</label>
+                <input
+                  id="walkin-name"
+                  type="text"
+                  required
+                  value={walkInName}
+                  onChange={(e) => setWalkInName(e.target.value)}
+                />
+              </div>
+
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label htmlFor="walkin-id">Student number (optional)</label>
+                <input
+                  id="walkin-id"
+                  type="text"
+                  value={walkInStudentNumber}
+                  onChange={(e) => setWalkInStudentNumber(e.target.value)}
+                  placeholder="Generated if left blank"
+                />
+              </div>
+
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label htmlFor="walkin-food">Food preference (optional)</label>
+                <input
+                  id="walkin-food"
+                  type="text"
+                  value={walkInFood}
+                  onChange={(e) => setWalkInFood(e.target.value)}
+                  placeholder="Vegetarian, Non-vegetarian, Vegan"
+                />
+              </div>
+
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label htmlFor="walkin-gender">Gender (optional)</label>
+                <input
+                  id="walkin-gender"
+                  type="text"
+                  value={walkInGender}
+                  onChange={(e) => setWalkInGender(e.target.value)}
+                />
+              </div>
+
+              <div className="row">
+                <button
+                  type="submit"
+                  className="btn-present"
+                  disabled={savingWalkIn || !walkInName.trim()}
+                >
+                  {savingWalkIn ? 'Saving...' : 'Save and check in'}
+                </button>
+                <button type="button" onClick={() => setShowWalkIn(false)}>
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </section>
+        )}
+
+        {loading ? (
+          <div className="empty-state">
+            <p className="empty-state-title">Loading attendees...</p>
+          </div>
+        ) : attendees.length === 0 ? (
+          <div className="empty-state">
+            <p className="empty-state-title">No attendees imported yet</p>
+            <p className="empty-state-body">
+              {isAdmin
+                ? 'Import a registration sheet in Admin, or add a walk-in right now.'
+                : 'Ask your event admin to import the list, or add a walk-in below.'}
+            </p>
+            <div className="row">
+              {isAdmin && onGoToImport && (
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={onGoToImport}
+                >
+                  Import attendees
+                </button>
+              )}
+              <button type="button" onClick={() => openWalkInWithPrefill()}>
+                Add walk-in
+              </button>
+            </div>
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="empty-state">
+            <p className="empty-state-title">
+              {query.trim()
+                ? `No attendee matches "${query.trim()}"`
+                : 'No attendees in this view'}
+            </p>
+            <p className="empty-state-body">
+              {query.trim()
+                ? 'Check the spelling or add them as a walk-in.'
+                : 'Switch the filter above to see the full list.'}
+            </p>
+            <div className="row">
+              {query.trim() && (
+                <button
+                  type="button"
+                  className="btn-present"
+                  onClick={() => openWalkInWithPrefill(query)}
+                >
+                  Add &ldquo;{query.trim()}&rdquo; as walk-in
+                </button>
+              )}
+              {(presenceFilter !== 'all' || drilldownFilter) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPresenceFilter('all');
+                    onClearDrilldown();
+                  }}
+                >
+                  Show all attendees
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="attendee-list" role="list" aria-label="Attendees">
+            {filtered.map((att) => {
+              const isSaving = Boolean(pendingKeys[att.studentNumber]);
+              const isImportedAttendance =
+                att.present && att.checkedInBy === 'Imported';
+              const dietDotClass = getDietDotClass(att.foodPreference);
+
+              return (
+                <div
+                  key={att.studentNumber}
+                  role="listitem"
+                  className={`attendee-row${att.present ? ' is-present' : ''}`}
+                >
+                  <div className="attendee-left">
+                    <div className="attendee-avatar" aria-hidden="true">
+                      {getInitials(att.name)}
+                    </div>
+
+                    <div className="attendee-main">
+                      <div className="attendee-name">
+                        <span>{att.name}</span>
+                        {att.walkIn && <span className="attendee-tag">Walk-in</span>}
+                      </div>
+
+                      <div className="attendee-meta">
+                        <span className="attendee-id">{att.studentNumber}</span>
+                        {att.foodPreference && (
+                          <span className="diet-meta">
+                            <span
+                              className={`diet-dot${dietDotClass ? ` ${dietDotClass}` : ''}`}
+                              aria-hidden="true"
+                            />
+                            <span>{att.foodPreference}</span>
+                          </span>
+                        )}
+                      </div>
+
+                      {att.present && (
+                        <div className="attendee-status">
+                          <span>
+                            {isImportedAttendance
+                              ? 'Marked in sheet'
+                              : `Present${
+                                  att.checkedInAt
+                                    ? ` · ${formatCheckInTime(att.checkedInAt)}`
+                                    : ''
+                                }${att.checkedInBy ? ` · ${att.checkedInBy}` : ''}`}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="attendee-actions">
+                    {!att.present ? (
+                      <button
+                        type="button"
+                        className="btn-present checkin-action-btn"
+                        disabled={isSaving}
+                        onClick={() => void handleCheckIn(att)}
+                      >
+                        {isSaving ? 'Saving...' : 'Check in'}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn-quiet"
+                        disabled={isSaving}
+                        onClick={() => requestUndo(att)}
+                      >
+                        {isSaving ? 'Saving...' : 'Undo'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
-      {showWalkIn && (
-        <section className="section">
-          <h2>Add walk-in</h2>
-          <form onSubmit={handleAddWalkIn} className="stack">
-            <div className="field" style={{ marginBottom: 0 }}>
-              <label htmlFor="walkin-name">Full name (required)</label>
-              <input
-                id="walkin-name"
-                type="text"
-                required
-                value={walkInName}
-                onChange={(e) => setWalkInName(e.target.value)}
-              />
+      {/* Desktop right rail: Live overview + Meal counts */}
+      <aside className="checkin-rail" aria-label="Live event overview">
+        <section className="rail-card">
+          <div className="rail-card-header">
+            <h2 className="rail-card-title">Live overview</h2>
+          </div>
+
+          <div className="kpi-pair">
+            <div className="kpi-tile">
+              <span className="kpi-tile-label">Present</span>
+              <span className="kpi-tile-value is-present">{animatedPresent}</span>
+              <span className="kpi-tile-sub">
+                {animatedPct}% of {counts.all} total
+              </span>
             </div>
 
-            <div className="field" style={{ marginBottom: 0 }}>
-              <label htmlFor="walkin-id">Student number (optional)</label>
-              <input
-                id="walkin-id"
-                type="text"
-                value={walkInStudentNumber}
-                onChange={(e) => setWalkInStudentNumber(e.target.value)}
-                placeholder="Generated if left blank"
-              />
+            <div className="kpi-tile">
+              <span className="kpi-tile-label">Not arrived</span>
+              <span className="kpi-tile-value">{animatedNotArrived}</span>
+              <span className="kpi-tile-sub">{counts.remainingPct}% remaining</span>
             </div>
+          </div>
 
-            <div className="field" style={{ marginBottom: 0 }}>
-              <label htmlFor="walkin-food">Food preference (optional)</label>
-              <input
-                id="walkin-food"
-                type="text"
-                value={walkInFood}
-                onChange={(e) => setWalkInFood(e.target.value)}
-                placeholder="Vegetarian, Non-Vegetarian, Vegan"
-              />
+          <div className="rail-meta-list">
+            <div className="rail-meta-row">
+              <span>Registered from sheet</span>
+              <span className="rail-meta-value">{counts.registered}</span>
             </div>
-
-            <div className="field" style={{ marginBottom: 0 }}>
-              <label htmlFor="walkin-gender">Gender (optional)</label>
-              <input
-                id="walkin-gender"
-                type="text"
-                value={walkInGender}
-                onChange={(e) => setWalkInGender(e.target.value)}
-              />
+            <div className="rail-meta-row">
+              <span>Walk-ins added at desk</span>
+              <span className="rail-meta-value">{counts.walkIns}</span>
             </div>
-
-            <div className="row">
-              <button
-                type="submit"
-                className="btn-present"
-                disabled={savingWalkIn || !walkInName.trim()}
-              >
-                {savingWalkIn ? 'Saving...' : 'Save and check in'}
-              </button>
-              <button type="button" onClick={() => setShowWalkIn(false)}>
-                Cancel
-              </button>
-            </div>
-          </form>
+          </div>
         </section>
-      )}
 
-      {loading ? (
-        <div className="empty-state">
-          <p className="empty-state-title">Loading attendees...</p>
-        </div>
-      ) : attendees.length === 0 ? (
-        <div className="empty-state">
-          <p className="empty-state-title">No attendees imported yet</p>
-          <p className="empty-state-body">
-            {isAdmin
-              ? 'Import a registration sheet in Admin, or add a walk-in right now.'
-              : 'Ask your event admin to import the list, or add a walk-in below.'}
-          </p>
-          <div className="row">
-            {isAdmin && onGoToImport && (
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={onGoToImport}
-              >
-                Import attendees
-              </button>
-            )}
-            <button type="button" onClick={() => openWalkInWithPrefill()}>
-              Add walk-in
-            </button>
-          </div>
-        </div>
-      ) : filtered.length === 0 ? (
-        <div className="empty-state">
-          <p className="empty-state-title">
-            {query.trim()
-              ? `No attendee matches "${query.trim()}"`
-              : 'No attendees in this view'}
-          </p>
-          <p className="empty-state-body">
-            {query.trim()
-              ? 'Check the spelling or add them as a walk-in.'
-              : 'Switch the filter above to see the full list.'}
-          </p>
-          <div className="row">
-            {query.trim() && (
-              <button
-                type="button"
-                className="btn-present"
-                onClick={() => openWalkInWithPrefill(query)}
-              >
-                Add &ldquo;{query.trim()}&rdquo; as walk-in
-              </button>
-            )}
-            {(presenceFilter !== 'all' || drilldownFilter) && (
-              <button
-                type="button"
-                onClick={() => {
-                  setPresenceFilter('all');
-                  onClearDrilldown();
-                }}
-              >
-                Show all attendees
-              </button>
-            )}
-          </div>
-        </div>
-      ) : (
-        <div className="attendee-list" role="list" aria-label="Attendees">
-          {filtered.map((att) => {
-            const isSaving = Boolean(pendingKeys[att.studentNumber]);
-            const isImportedAttendance =
-              att.present && att.checkedInBy === 'Imported';
+        {counts.mealRows.length > 0 && (
+          <section className="rail-card">
+            <div className="rail-card-header">
+              <h2 className="rail-card-title">Meal counts</h2>
+              <span className="rail-card-sub">Present / total</span>
+            </div>
 
-            return (
-              <div
-                key={att.studentNumber}
-                role="listitem"
-                className={`attendee-row${att.present ? ' is-present' : ''}`}
-              >
-                <div className="attendee-main">
-                  <div className="attendee-name">
-                    {att.name}
-                    {att.walkIn && <span className="attendee-tag">Walk-in</span>}
-                  </div>
-                  <div className="attendee-meta">
-                    <span>{att.studentNumber}</span>
-                    {att.foodPreference && <span>{att.foodPreference}</span>}
-                  </div>
-                  {att.present && (
-                    <div className="attendee-status">
-                      <svg
-                        width="14"
-                        height="14"
-                        viewBox="0 0 16 16"
-                        fill="none"
-                        aria-hidden="true"
-                      >
-                        <path
-                          d="M3 8.5L6.5 12L13 4.5"
-                          stroke="currentColor"
-                          strokeWidth="2"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      </svg>
-                      <span>
-                        {isImportedAttendance
-                          ? 'Marked in sheet'
-                          : `Present${
-                              att.checkedInAt
-                                ? ` · ${formatCheckInTime(att.checkedInAt)}`
-                                : ''
-                            }${att.checkedInBy ? ` · ${att.checkedInBy}` : ''}`}
+            <div className="meal-list">
+              {counts.mealRows.map((meal, index) => {
+                const ratio = meal.total > 0 ? meal.present / meal.total : 0;
+                return (
+                  <div key={meal.label} className="meal-row">
+                    <div className="meal-row-top">
+                      <span className="meal-row-label">{meal.label}</span>
+                      <span className="meal-row-count">
+                        {meal.present} <span>/ {meal.total}</span>
                       </span>
                     </div>
-                  )}
-                </div>
-
-                <div className="attendee-actions">
-                  {!att.present ? (
-                    <button
-                      type="button"
-                      className="btn-present checkin-action-btn"
-                      disabled={isSaving}
-                      onClick={() => void handleCheckIn(att)}
-                    >
-                      {isSaving ? 'Saving...' : 'Check in'}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn-quiet"
-                      disabled={isSaving}
-                      onClick={() => requestUndo(att)}
-                    >
-                      {isSaving ? 'Saving...' : 'Undo'}
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
+                    <div className="meal-bar-track" aria-hidden="true">
+                      <div
+                        className={`meal-bar-fill${index === 0 ? ' is-lead' : ''}`}
+                        style={{ '--progress': ratio } as CSSProperties}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+      </aside>
 
       {toast && (
         <Toast
