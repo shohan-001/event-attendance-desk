@@ -3,6 +3,7 @@ import {
   normalizeFoodCategory,
   normalizeGenderCategory,
 } from '../lib/normalize';
+import { useAnimatedNumber } from '../hooks/useAnimatedNumber';
 import type { ActiveDrilldownFilter, AttendeeRecord } from '../types/models';
 
 interface SummaryScreenProps {
@@ -95,6 +96,12 @@ export function SummaryScreen({
     };
   }, [attendees]);
 
+  const animPresent = useAnimatedNumber(stats.presentCount);
+  const animNotArrived = useAnimatedNumber(stats.notArrivedCount);
+  const animRegistered = useAnimatedNumber(stats.registeredCount);
+  const animWalkIns = useAnimatedNumber(stats.walkInsCount);
+  const animPct = useAnimatedNumber(stats.presentPct);
+
   if (loading) {
     return (
       <div className="empty-state">
@@ -151,9 +158,9 @@ export function SummaryScreen({
         >
           <span className="stat-cell-label">Present</span>
           <span className="stat-cell-value is-present">
-            {stats.presentCount}
+            {animPresent}
           </span>
-          <span className="stat-cell-sub">{stats.presentPct}% of total</span>
+          <span className="stat-cell-sub">{animPct}% of total</span>
         </button>
 
         <button
@@ -167,7 +174,7 @@ export function SummaryScreen({
           }
         >
           <span className="stat-cell-label">Not arrived</span>
-          <span className="stat-cell-value">{stats.notArrivedCount}</span>
+          <span className="stat-cell-value">{animNotArrived}</span>
           <span className="stat-cell-sub">Remaining</span>
         </button>
 
@@ -182,7 +189,7 @@ export function SummaryScreen({
           }
         >
           <span className="stat-cell-label">Registered</span>
-          <span className="stat-cell-value">{stats.registeredCount}</span>
+          <span className="stat-cell-value">{animRegistered}</span>
           <span className="stat-cell-sub">From sheet</span>
         </button>
 
@@ -197,7 +204,7 @@ export function SummaryScreen({
           }
         >
           <span className="stat-cell-label">Walk-ins</span>
-          <span className="stat-cell-value">{stats.walkInsCount}</span>
+          <span className="stat-cell-value">{animWalkIns}</span>
           <span className="stat-cell-sub">Added at desk</span>
         </button>
       </div>
