@@ -461,22 +461,141 @@ export function SignInScreen({ onSignedIn }: SignInScreenProps) {
   }
 
   return (
-    <div className="auth-page">
-      <main className="auth-card">
-        <div className="auth-header">
-          <div className="auth-brand-row">
-            <img src="/icon.svg" alt="" width="32" height="32" className="auth-brand-logo" />
-            <h1>DeskPass</h1>
-          </div>
-          <p className="auth-subtitle">
-            {mode === 'signin' && 'Sign in to your check-in desk'}
-            {mode === 'signup' && 'Create a free club workspace'}
-            {mode === 'confirm_signup' && 'Verify your email'}
-            {mode === 'new_password' && 'Set your own password'}
-            {mode === 'forgot_request' && 'Reset your password'}
-            {mode === 'forgot_confirm' && 'Enter reset code'}
-          </p>
+    <div className="auth-split">
+      <aside className="auth-showcase" aria-label="DeskPass overview">
+        <div className="auth-aurora-layer" aria-hidden="true">
+          <div className="auth-aurora-a" />
+          <div className="auth-aurora-b" />
+          <div className="auth-dot-overlay" />
         </div>
+
+        <div className="auth-showcase-inner">
+          <div className="auth-showcase-brand">
+            <img
+              src="/icon.svg"
+              alt=""
+              width="32"
+              height="32"
+              className="auth-brand-logo"
+            />
+            <span>DeskPass</span>
+          </div>
+
+          <div className="auth-showcase-hero">
+            <h1>Live event check-in for every volunteer phone.</h1>
+            <p>
+              Import any Google Form sheet, scan student IDs, and sync arrivals
+              in real time—even when venue Wi-Fi drops.
+            </p>
+          </div>
+
+          <div className="auth-preview-card" aria-hidden="true">
+            <div className="auth-preview-top">
+              <span className="auth-preview-title">Annual Tech Meetup</span>
+              <span className="auth-preview-live">
+                <span className="live-dot" />
+                Live synced
+              </span>
+            </div>
+
+            <div className="auth-preview-bar-meta">
+              <span>
+                <strong>53</strong> / 63 present
+              </span>
+              <span>84%</span>
+            </div>
+            <div className="auth-preview-track">
+              <div className="auth-preview-fill" />
+            </div>
+
+            <div className="auth-preview-row">
+              <div className="auth-preview-left">
+                <span className="auth-preview-av">AP</span>
+                <div>
+                  <div className="auth-preview-name">Asha Perera</div>
+                  <div className="auth-preview-sub">CS2024001 · Vegetarian</div>
+                </div>
+              </div>
+              <span className="auth-preview-btn">Check in</span>
+            </div>
+
+            <div className="auth-preview-row">
+              <div className="auth-preview-left">
+                <span className="auth-preview-av">NF</span>
+                <div>
+                  <div className="auth-preview-name">Nimal Fernando</div>
+                  <div className="auth-preview-sub">CS2024003 · Vegan</div>
+                </div>
+              </div>
+              <span className="auth-preview-status">Present · 14:42</span>
+            </div>
+          </div>
+
+          <div className="auth-showcase-foot">
+            <span>Free club workspaces</span>
+            <span>QR &amp; barcode scan</span>
+            <span>Offline queue</span>
+          </div>
+        </div>
+      </aside>
+
+      <main className="auth-form-pane">
+        <div className="auth-form-box">
+          {(mode === 'signin' || mode === 'signup') && (
+            <div
+              className="auth-mode-switch"
+              role="tablist"
+              aria-label="Account mode"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'signin'}
+                onClick={() => {
+                  clearFeedback();
+                  setMode('signin');
+                }}
+              >
+                Sign in
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'signup'}
+                onClick={() => {
+                  clearFeedback();
+                  setMode('signup');
+                }}
+              >
+                Create workspace
+              </button>
+            </div>
+          )}
+
+          <div className="auth-header">
+            <h2>
+              {mode === 'signin' && 'Sign in to DeskPass'}
+              {mode === 'signup' && 'Create a free workspace'}
+              {mode === 'confirm_signup' && 'Verify your email'}
+              {mode === 'new_password' && 'Set your own password'}
+              {mode === 'forgot_request' && 'Reset your password'}
+              {mode === 'forgot_confirm' && 'Enter reset code'}
+            </h2>
+            <p className="auth-subtitle">
+              {mode === 'signin' &&
+                'Open your event check-in desk or volunteer account.'}
+              {mode === 'signup' &&
+                'Isolated club workspace with 3 free events and 500 attendees each.'}
+              {mode === 'confirm_signup' &&
+                'Enter the 6-digit verification code sent to your inbox.'}
+              {mode === 'new_password' &&
+                'Choose your own password before entering the desk.'}
+              {mode === 'forgot_request' &&
+                'We will send a password reset code to your email.'}
+              {mode === 'forgot_confirm' &&
+                'Enter the code from your email and choose a new password.'}
+            </p>
+          </div>
 
         {info && (
           <div className="banner banner-ok" role="status">
@@ -949,6 +1068,7 @@ export function SignInScreen({ onSignedIn }: SignInScreenProps) {
             </>
           )}
         </p>
+        </div>
       </main>
     </div>
   );
