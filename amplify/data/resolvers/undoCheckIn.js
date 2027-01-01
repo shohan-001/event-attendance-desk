@@ -1,6 +1,38 @@
 import { util } from '@aws-appsync/utils';
 
+function resolveCallerTenant(identity) {
+  const claims = (identity && identity.claims) || {};
+  const rawGroups =
+    (identity && identity.groups) || claims['cognito:groups'] || [];
+  const groups = Array.isArray(rawGroups) ? rawGroups : [];
+
+  const isGlobal = groups.includes('SuperAdmin') || groups.includes('Admin');
+  const isLegacyVolunteer = groups.includes('Volunteer');
+
+  let orgId = null;
+  for (let i = 0; i < groups.length; i += 1) {
+    const g = groups[i];
+    if (typeof g === 'string' && g.startsWith('org_')) {
+      if (g.endsWith('_admin')) {
+        orgId = g.slice(4, g.length - 6);
+        break;
+      }
+      if (g.endsWith('_volunteer')) {
+        orgId = g.slice(4, g.length - 10);
+        break;
+      }
+    }
+  }
+
+  if (!isGlobal && !isLegacyVolunteer && !orgId) {
+    util.unauthorized();
+  }
+
+  return { isGlobal, isLegacyVolunteer, orgId };
+}
+
 export function request(ctx) {
+  const tenant = resolveCallerTenant(ctx.identity);
   const eventId = (ctx.args.eventId || '').trim();
   const studentNumber = (ctx.args.studentNumber || '').trim().toUpperCase();
 
@@ -9,6 +41,20 @@ export function request(ctx) {
   }
 
   const now = util.time.nowISO8601();
+  let conditionExpr = 'attribute_exists(#eventId) AND #present = :true';
+  const conditionNames = {
+    '#eventId': 'eventId',
+    '#present': 'present',
+  };
+  const conditionValues = {
+    ':true': true,
+  };
+
+  if (!tenant.isGlobal && tenant.orgId) {
+    conditionExpr = `${conditionExpr} AND #orgId = :callerOrgId`;
+    conditionNames['#orgId'] = 'orgId';
+    conditionValues[':callerOrgId'] = tenant.orgId;
+  }
 
   return {
     operation: 'UpdateItem',
@@ -28,14 +74,9 @@ export function request(ctx) {
       }),
     },
     condition: {
-      expression: 'attribute_exists(#eventId) AND #present = :true',
-      expressionNames: {
-        '#eventId': 'eventId',
-        '#present': 'present',
-      },
-      expressionValues: util.dynamodb.toMapValues({
-        ':true': true,
-      }),
+      expression: conditionExpr,
+      expressionNames: conditionNames,
+      expressionValues: util.dynamodb.toMapValues(conditionValues),
     },
   };
 }

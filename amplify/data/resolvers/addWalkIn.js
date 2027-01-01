@@ -1,6 +1,43 @@
 import { util } from '@aws-appsync/utils';
 
+function resolveCallerTenant(identity) {
+  const claims = (identity && identity.claims) || {};
+  const rawGroups =
+    (identity && identity.groups) || claims['cognito:groups'] || [];
+  const groups = Array.isArray(rawGroups) ? rawGroups : [];
+
+  const isGlobal = groups.includes('SuperAdmin') || groups.includes('Admin');
+  const isLegacyVolunteer = groups.includes('Volunteer');
+
+  let orgId = null;
+  for (let i = 0; i < groups.length; i += 1) {
+    const g = groups[i];
+    if (typeof g === 'string' && g.startsWith('org_')) {
+      if (g.endsWith('_admin')) {
+        orgId = g.slice(4, g.length - 6);
+        break;
+      }
+      if (g.endsWith('_volunteer')) {
+        orgId = g.slice(4, g.length - 10);
+        break;
+      }
+    }
+  }
+
+  if (!isGlobal && !isLegacyVolunteer && !orgId) {
+    util.unauthorized();
+  }
+
+  return {
+    isGlobal,
+    orgId,
+    adminGroup: orgId ? `org_${orgId}_admin` : null,
+    volunteerGroup: orgId ? `org_${orgId}_volunteer` : null,
+  };
+}
+
 export function request(ctx) {
+  const tenant = resolveCallerTenant(ctx.identity);
   const eventId = (ctx.args.eventId || '').trim();
   const name = (ctx.args.name || '').trim();
 
@@ -36,6 +73,12 @@ export function request(ctx) {
     updatedAt: now,
     __typename: 'Attendee',
   };
+
+  if (tenant.orgId) {
+    item.orgId = tenant.orgId;
+    item.adminGroup = tenant.adminGroup;
+    item.volunteerGroup = tenant.volunteerGroup;
+  }
 
   return {
     operation: 'PutItem',

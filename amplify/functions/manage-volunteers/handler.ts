@@ -10,10 +10,13 @@ import {
   AdminSetUserPasswordCommand,
   CognitoIdentityProviderClient,
   ListUsersCommand,
+  ListUsersInGroupCommand,
   type AttributeType,
+  type UserType,
 } from '@aws-sdk/client-cognito-identity-provider';
 
 const cognito = new CognitoIdentityProviderClient({});
+const DEFAULT_MAX_ORG_ACCOUNTS = 10;
 
 interface AppSyncIdentity {
   sub?: string;
@@ -29,6 +32,15 @@ interface AppSyncEvent {
   };
   arguments: Record<string, unknown>;
   identity?: AppSyncIdentity;
+}
+
+interface CallerContext {
+  sub: string;
+  username: string;
+  isSuperAdmin: boolean;
+  orgId: string | null;
+  adminGroup: string | null;
+  volunteerGroup: string | null;
 }
 
 interface VolunteerAccount {
@@ -49,7 +61,7 @@ function getUserPoolId(): string {
   return poolId;
 }
 
-function assertAdmin(identity?: AppSyncIdentity): { sub: string; username: string } {
+function assertAdmin(identity?: AppSyncIdentity): CallerContext {
   const claimGroups = identity?.claims?.['cognito:groups'];
   const groups = Array.isArray(identity?.groups)
     ? identity.groups
@@ -57,13 +69,28 @@ function assertAdmin(identity?: AppSyncIdentity): { sub: string; username: strin
       ? (claimGroups as string[])
       : [];
 
-  if (!groups.includes('Admin')) {
+  const isSuperAdmin =
+    groups.includes('SuperAdmin') || groups.includes('Admin');
+
+  let orgId: string | null = null;
+  for (const g of groups) {
+    if (typeof g === 'string' && g.startsWith('org_') && g.endsWith('_admin')) {
+      orgId = g.slice(4, g.length - 6);
+      break;
+    }
+  }
+
+  if (!isSuperAdmin && !orgId) {
     throw new Error('Unauthorized: Admin access required.');
   }
 
   return {
     sub: String(identity?.sub ?? identity?.claims?.sub ?? ''),
     username: String(identity?.username ?? ''),
+    isSuperAdmin,
+    orgId,
+    adminGroup: orgId ? `org_${orgId}_admin` : null,
+    volunteerGroup: orgId ? `org_${orgId}_volunteer` : null,
   };
 }
 
@@ -86,22 +113,83 @@ function generateTemporaryPassword(): string {
   return `${w1}${num}${sym}${w2}`;
 }
 
-async function getRoleForUser(userPoolId: string, username: string): Promise<string> {
+async function getUserGroupNames(
+  userPoolId: string,
+  username: string
+): Promise<string[]> {
   const res = await cognito.send(
     new AdminListGroupsForUserCommand({
       UserPoolId: userPoolId,
       Username: username,
     })
   );
-  const names = (res.Groups ?? []).map((g) => g.GroupName).filter(Boolean);
+  return (res.Groups ?? [])
+    .map((g) => g.GroupName)
+    .filter((g): g is string => Boolean(g));
+}
+
+function mapGroupsToRole(names: string[], caller: CallerContext): string {
+  if (!caller.isSuperAdmin && caller.adminGroup && caller.volunteerGroup) {
+    if (names.includes(caller.adminGroup)) return 'Admin';
+    if (names.includes(caller.volunteerGroup)) return 'Volunteer';
+    return 'None';
+  }
+  if (names.includes('SuperAdmin')) return 'SuperAdmin';
   if (names.includes('Admin')) return 'Admin';
   if (names.includes('Volunteer')) return 'Volunteer';
+  if (names.some((n) => n.startsWith('org_') && n.endsWith('_admin'))) {
+    return 'Admin';
+  }
+  if (names.some((n) => n.startsWith('org_') && n.endsWith('_volunteer'))) {
+    return 'Volunteer';
+  }
   return 'None';
+}
+
+async function assertTargetInCallerOrg(
+  userPoolId: string,
+  caller: CallerContext,
+  targetUsername: string
+): Promise<void> {
+  if (caller.isSuperAdmin) return;
+  const groups = await getUserGroupNames(userPoolId, targetUsername);
+  const inOrg =
+    (caller.adminGroup && groups.includes(caller.adminGroup)) ||
+    (caller.volunteerGroup && groups.includes(caller.volunteerGroup));
+  if (!inOrg) {
+    throw new Error('Unauthorized: User does not belong to your organization.');
+  }
+}
+
+async function listUsersInGroup(
+  userPoolId: string,
+  groupName: string
+): Promise<UserType[]> {
+  const collected: UserType[] = [];
+  let nextToken: string | undefined;
+  do {
+    try {
+      const res = await cognito.send(
+        new ListUsersInGroupCommand({
+          UserPoolId: userPoolId,
+          GroupName: groupName,
+          Limit: 60,
+          NextToken: nextToken,
+        })
+      );
+      collected.push(...(res.Users ?? []));
+      nextToken = res.NextToken;
+    } catch {
+      break;
+    }
+  } while (nextToken);
+  return collected;
 }
 
 async function buildAccount(
   userPoolId: string,
-  username: string
+  username: string,
+  caller: CallerContext
 ): Promise<VolunteerAccount> {
   const user = await cognito.send(
     new AdminGetUserCommand({
@@ -109,7 +197,8 @@ async function buildAccount(
       Username: username,
     })
   );
-  const role = await getRoleForUser(userPoolId, username);
+  const groups = await getUserGroupNames(userPoolId, username);
+  const role = mapGroupsToRole(groups, caller);
   return {
     username: user.Username ?? username,
     email: getAttr(user.UserAttributes, 'email'),
@@ -121,23 +210,27 @@ async function buildAccount(
   };
 }
 
-async function handleListVolunteers(userPoolId: string): Promise<VolunteerAccount[]> {
+async function handleListVolunteers(
+  userPoolId: string,
+  caller: CallerContext
+): Promise<VolunteerAccount[]> {
   const accounts: VolunteerAccount[] = [];
-  let paginationToken: string | undefined;
 
-  do {
-    const res = await cognito.send(
-      new ListUsersCommand({
-        UserPoolId: userPoolId,
-        Limit: 60,
-        PaginationToken: paginationToken,
-      })
-    );
+  if (!caller.isSuperAdmin && caller.adminGroup && caller.volunteerGroup) {
+    const [admins, volunteers] = await Promise.all([
+      listUsersInGroup(userPoolId, caller.adminGroup),
+      listUsersInGroup(userPoolId, caller.volunteerGroup),
+    ]);
 
-    for (const user of res.Users ?? []) {
-      const username = user.Username ?? '';
-      if (!username) continue;
-      const role = await getRoleForUser(userPoolId, username);
+    const byUsername = new Map<string, { user: UserType; role: string }>();
+    for (const u of volunteers) {
+      if (u.Username) byUsername.set(u.Username, { user: u, role: 'Volunteer' });
+    }
+    for (const u of admins) {
+      if (u.Username) byUsername.set(u.Username, { user: u, role: 'Admin' });
+    }
+
+    for (const [username, { user, role }] of byUsername.entries()) {
       accounts.push({
         username,
         email: getAttr(user.Attributes, 'email'),
@@ -148,12 +241,43 @@ async function handleListVolunteers(userPoolId: string): Promise<VolunteerAccoun
         createdAt: user.UserCreateDate ? user.UserCreateDate.toISOString() : '',
       });
     }
+  } else {
+    let paginationToken: string | undefined;
+    do {
+      const res = await cognito.send(
+        new ListUsersCommand({
+          UserPoolId: userPoolId,
+          Limit: 60,
+          PaginationToken: paginationToken,
+        })
+      );
 
-    paginationToken = res.PaginationToken;
-  } while (paginationToken);
+      for (const user of res.Users ?? []) {
+        const username = user.Username ?? '';
+        if (!username) continue;
+        const groups = await getUserGroupNames(userPoolId, username);
+        const role = mapGroupsToRole(groups, caller);
+        accounts.push({
+          username,
+          email: getAttr(user.Attributes, 'email'),
+          name: getAttr(user.Attributes, 'name'),
+          role,
+          status: user.UserStatus ?? 'UNKNOWN',
+          enabled: Boolean(user.Enabled),
+          createdAt: user.UserCreateDate
+            ? user.UserCreateDate.toISOString()
+            : '',
+        });
+      }
+
+      paginationToken = res.PaginationToken;
+    } while (paginationToken);
+  }
 
   accounts.sort((a, b) => {
-    if (a.role !== b.role) return a.role === 'Admin' ? -1 : 1;
+    if (a.role !== b.role) {
+      return a.role === 'SuperAdmin' || a.role === 'Admin' ? -1 : 1;
+    }
     return (a.name || a.email).localeCompare(b.name || b.email);
   });
 
@@ -162,14 +286,26 @@ async function handleListVolunteers(userPoolId: string): Promise<VolunteerAccoun
 
 async function handleCreateVolunteer(
   userPoolId: string,
+  caller: CallerContext,
   args: Record<string, unknown>
 ) {
   const email = String(args.email ?? '').trim().toLowerCase();
   const name = String(args.name ?? '').trim();
-  const role = String(args.role ?? 'Volunteer') === 'Admin' ? 'Admin' : 'Volunteer';
+  const requestedRole =
+    String(args.role ?? 'Volunteer') === 'Admin' ? 'Admin' : 'Volunteer';
 
   if (!email || !email.includes('@')) {
     throw new Error('Enter a valid email address.');
+  }
+
+  // Enforce free-tier account cap for organization admins
+  if (!caller.isSuperAdmin && caller.adminGroup && caller.volunteerGroup) {
+    const existing = await handleListVolunteers(userPoolId, caller);
+    if (existing.length >= DEFAULT_MAX_ORG_ACCOUNTS) {
+      throw new Error(
+        `Account limit reached (${DEFAULT_MAX_ORG_ACCOUNTS} accounts per organization on the free tier).`
+      );
+    }
   }
 
   const temporaryPassword = generateTemporaryPassword();
@@ -194,15 +330,22 @@ async function handleCreateVolunteer(
 
   const username = created.User?.Username ?? email;
 
+  const targetGroup =
+    !caller.isSuperAdmin && caller.adminGroup && caller.volunteerGroup
+      ? requestedRole === 'Admin'
+        ? caller.adminGroup
+        : caller.volunteerGroup
+      : requestedRole;
+
   await cognito.send(
     new AdminAddUserToGroupCommand({
       UserPoolId: userPoolId,
       Username: username,
-      GroupName: role,
+      GroupName: targetGroup,
     })
   );
 
-  const account = await buildAccount(userPoolId, username);
+  const account = await buildAccount(userPoolId, username, caller);
   return {
     account,
     temporaryPassword,
@@ -211,7 +354,7 @@ async function handleCreateVolunteer(
 
 async function handleSetVolunteerEnabled(
   userPoolId: string,
-  caller: { sub: string; username: string },
+  caller: CallerContext,
   args: Record<string, unknown>
 ) {
   const username = String(args.username ?? '').trim();
@@ -220,6 +363,8 @@ async function handleSetVolunteerEnabled(
   if (!username) {
     throw new Error('Username is required.');
   }
+
+  await assertTargetInCallerOrg(userPoolId, caller, username);
 
   // Prevent an admin from disabling their own account
   const targetUser = await cognito.send(
@@ -254,17 +399,20 @@ async function handleSetVolunteerEnabled(
     );
   }
 
-  return buildAccount(userPoolId, username);
+  return buildAccount(userPoolId, username, caller);
 }
 
 async function handleResetVolunteerPassword(
   userPoolId: string,
+  caller: CallerContext,
   args: Record<string, unknown>
 ) {
   const username = String(args.username ?? '').trim();
   if (!username) {
     throw new Error('Username is required.');
   }
+
+  await assertTargetInCallerOrg(userPoolId, caller, username);
 
   const user = await cognito.send(
     new AdminGetUserCommand({
@@ -312,13 +460,13 @@ export const handler = async (event: AppSyncEvent) => {
 
   switch (fieldName) {
     case 'listVolunteers':
-      return handleListVolunteers(userPoolId);
+      return handleListVolunteers(userPoolId, caller);
     case 'createVolunteer':
-      return handleCreateVolunteer(userPoolId, event.arguments);
+      return handleCreateVolunteer(userPoolId, caller, event.arguments);
     case 'setVolunteerEnabled':
       return handleSetVolunteerEnabled(userPoolId, caller, event.arguments);
     case 'resetVolunteerPassword':
-      return handleResetVolunteerPassword(userPoolId, event.arguments);
+      return handleResetVolunteerPassword(userPoolId, caller, event.arguments);
     default:
       throw new Error(`Unknown operation: ${fieldName}`);
   }

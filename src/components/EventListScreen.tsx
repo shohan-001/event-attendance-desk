@@ -99,6 +99,9 @@ export function EventListScreen({
       }
       const baseList: EventRecord[] = (res.data ?? []).map((item) => ({
         id: item.id,
+        orgId: item.orgId,
+        adminGroup: item.adminGroup,
+        volunteerGroup: item.volunteerGroup,
         name: item.name,
         date: item.date,
         archived: Boolean(item.archived),
@@ -156,8 +159,33 @@ export function EventListScreen({
     setError(null);
     try {
       const client = getDataClient();
+
+      // Enforce organization active status & active-event quota for non-SuperAdmin orgs
+      if (!profile.isSuperAdmin && profile.orgId) {
+        const orgRes = await client.models.Organization.get(
+          { id: profile.orgId },
+          { authMode: 'userPool' }
+        );
+        const org = orgRes.data;
+        if (org?.status === 'suspended') {
+          throw new Error(
+            'Your organization is currently suspended. Contact the site administrator.'
+          );
+        }
+        const limit = org?.maxEvents ?? 3;
+        const currentActive = events.filter((ev) => !ev.archived).length;
+        if (currentActive >= limit) {
+          throw new Error(
+            `Free-tier limit reached (${limit} active events). Archive a past event first.`
+          );
+        }
+      }
+
       const res = await client.models.Event.create(
         {
+          orgId: profile.orgId ?? undefined,
+          adminGroup: profile.adminGroup ?? undefined,
+          volunteerGroup: profile.volunteerGroup ?? undefined,
           name: newName.trim(),
           date: newDate,
           originalHeaders: [],

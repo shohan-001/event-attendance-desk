@@ -1,6 +1,43 @@
 import { util } from '@aws-appsync/utils';
 
+function resolveCallerTenant(identity) {
+  const claims = (identity && identity.claims) || {};
+  const rawGroups =
+    (identity && identity.groups) || claims['cognito:groups'] || [];
+  const groups = Array.isArray(rawGroups) ? rawGroups : [];
+
+  const isGlobal = groups.includes('SuperAdmin') || groups.includes('Admin');
+  const isLegacyVolunteer = groups.includes('Volunteer');
+
+  let orgId = null;
+  for (let i = 0; i < groups.length; i += 1) {
+    const g = groups[i];
+    if (typeof g === 'string' && g.startsWith('org_')) {
+      if (g.endsWith('_admin')) {
+        orgId = g.slice(4, g.length - 6);
+        break;
+      }
+      if (g.endsWith('_volunteer')) {
+        orgId = g.slice(4, g.length - 10);
+        break;
+      }
+    }
+  }
+
+  if (!isGlobal && !isLegacyVolunteer && !orgId) {
+    util.unauthorized();
+  }
+
+  return {
+    isGlobal,
+    orgId,
+    adminGroup: orgId ? `org_${orgId}_admin` : null,
+    volunteerGroup: orgId ? `org_${orgId}_volunteer` : null,
+  };
+}
+
 export function request(ctx) {
+  const tenant = resolveCallerTenant(ctx.identity);
   const eventId = (ctx.args.eventId || '').trim();
   const checkpoint = (ctx.args.checkpoint || '').trim();
   const studentNumber = (ctx.args.studentNumber || '').trim().toUpperCase();
@@ -21,19 +58,27 @@ export function request(ctx) {
     'Volunteer';
   const now = util.time.nowISO8601();
 
+  const values = {
+    checkpoint,
+    studentNumber,
+    marked: true,
+    markedAt: now,
+    markedBy: volunteer,
+    createdAt: now,
+    updatedAt: now,
+    __typename: 'CheckpointMark',
+  };
+
+  if (tenant.orgId) {
+    values.orgId = tenant.orgId;
+    values.adminGroup = tenant.adminGroup;
+    values.volunteerGroup = tenant.volunteerGroup;
+  }
+
   return {
     operation: 'PutItem',
     key: util.dynamodb.toMapValues({ eventId, markKey }),
-    attributeValues: util.dynamodb.toMapValues({
-      checkpoint,
-      studentNumber,
-      marked: true,
-      markedAt: now,
-      markedBy: volunteer,
-      createdAt: now,
-      updatedAt: now,
-      __typename: 'CheckpointMark',
-    }),
+    attributeValues: util.dynamodb.toMapValues(values),
     condition: {
       expression: 'attribute_not_exists(#eventId) OR #marked = :false',
       expressionNames: {

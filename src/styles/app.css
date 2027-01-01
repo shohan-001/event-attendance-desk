@@ -367,7 +367,8 @@ input[type='password'],
 input[type='date'],
 input[type='search'],
 input[type='url'],
-select {
+select,
+textarea {
   min-height: var(--tap-min);
   width: 100%;
   padding: 0 var(--space-3);
@@ -379,6 +380,12 @@ select {
   transition:
     background-color 140ms var(--ease-out),
     border-color 140ms var(--ease-out);
+}
+
+textarea {
+  padding: var(--space-3);
+  resize: vertical;
+  line-height: 1.5;
 }
 
 input::placeholder {
@@ -429,13 +436,37 @@ input[type='file'] {
   height: 28px;
   border-radius: 7px;
   border: 1px solid var(--border);
-  background: var(--bg-raised);
+  background: #0b0d14;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
   padding: 0;
   min-height: 28px;
+  overflow: hidden;
+}
+
+.brand-mark img {
+  width: 28px;
+  height: 28px;
+  display: block;
+}
+
+.auth-brand-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-1);
+}
+
+.auth-brand-row h1 {
+  margin: 0;
+}
+
+.auth-brand-logo {
+  border-radius: 8px;
+  display: block;
+  flex-shrink: 0;
 }
 
 .brand-mark-dot {

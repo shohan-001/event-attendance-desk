@@ -57,13 +57,42 @@ export async function loadUserProfile(): Promise<UserProfile | null> {
     const email = String(idPayload.email ?? user.signInDetails?.loginId ?? '');
     const displayName = String(idPayload.name ?? (email || user.username));
 
+    const isSuperAdmin =
+      groups.includes('SuperAdmin') || groups.includes('Admin');
+
+    let orgId: string | null = null;
+    let isOrgAdmin = false;
+    let isOrgVolunteer = false;
+
+    for (const g of groups) {
+      if (typeof g === 'string' && g.startsWith('org_')) {
+        if (g.endsWith('_admin')) {
+          orgId = g.slice(4, g.length - 6);
+          isOrgAdmin = true;
+          break;
+        }
+        if (g.endsWith('_volunteer')) {
+          orgId = g.slice(4, g.length - 10);
+          isOrgVolunteer = true;
+        }
+      }
+    }
+
+    const isAdmin = isSuperAdmin || isOrgAdmin;
+    const isVolunteer =
+      isAdmin || groups.includes('Volunteer') || isOrgVolunteer;
+
     return {
       username: user.username,
       email,
       displayName,
       groups,
-      isAdmin: groups.includes('Admin'),
-      isVolunteer: groups.includes('Volunteer') || groups.includes('Admin'),
+      isSuperAdmin,
+      isAdmin,
+      isVolunteer,
+      orgId,
+      adminGroup: orgId ? `org_${orgId}_admin` : null,
+      volunteerGroup: orgId ? `org_${orgId}_volunteer` : null,
     };
   } catch {
     return null;
