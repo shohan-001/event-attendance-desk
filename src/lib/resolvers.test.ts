@@ -16,6 +16,11 @@ vi.mock('@aws-appsync/utils', () => ({
       err.errorType = type;
       throw err;
     },
+    unauthorized: () => {
+      const err = new Error('Unauthorized') as Error & { errorType?: string };
+      err.errorType = 'Unauthorized';
+      throw err;
+    },
   },
 }));
 
@@ -45,6 +50,7 @@ describe('AppSync resolver identity integrity (forged name prevention)', () => {
       },
       identity: {
         username: 'uuid-1234',
+        groups: ['Volunteer'],
         claims: {
           name: 'Kasun Perera',
           email: 'kasun@example.invalid',
@@ -62,6 +68,7 @@ describe('AppSync resolver identity integrity (forged name prevention)', () => {
       args: { eventId: 'ev-1', studentNumber: 'CS2024001', volunteerName: 'Forged' },
       identity: {
         username: 'uuid-1234',
+        groups: ['Volunteer'],
         claims: { email: 'kasun@example.invalid' },
       },
     });
@@ -71,6 +78,7 @@ describe('AppSync resolver identity integrity (forged name prevention)', () => {
       args: { eventId: 'ev-1', studentNumber: 'CS2024001', volunteerName: 'Forged' },
       identity: {
         username: 'uuid-1234',
+        groups: ['Volunteer'],
         claims: {},
       },
     });
@@ -88,6 +96,7 @@ describe('AppSync resolver identity integrity (forged name prevention)', () => {
       },
       identity: {
         username: 'uuid-5678',
+        groups: ['Volunteer'],
         claims: {
           name: 'Nimal Silva',
           email: 'nimal@example.invalid',
@@ -112,6 +121,7 @@ describe('AppSync resolver identity integrity (forged name prevention)', () => {
       },
       identity: {
         username: 'uuid-9999',
+        groups: ['Volunteer'],
         claims: {
           name: 'Dinithi Perera',
           email: 'dinithi@example.invalid',
@@ -127,5 +137,29 @@ describe('AppSync resolver identity integrity (forged name prevention)', () => {
     expect(ddbReq.attributeValues.marked).toBe(true);
     expect(ddbReq.attributeValues.__typename).toBe('CheckpointMark');
     expect(ddbReq.condition.expression).toContain('attribute_not_exists(#eventId)');
+  });
+
+  it('multi-tenant org volunteer is scoped by #orgId condition and rejected when ungrouped', () => {
+    const orgReq = checkInRequest({
+      args: { eventId: 'ev-club-a', studentNumber: 'CS2024001' },
+      identity: {
+        username: 'uuid-org-a',
+        groups: ['org_cluba_volunteer'],
+        claims: { name: 'Club A Vol' },
+      },
+    });
+    expect(orgReq.condition.expression).toContain('#orgId = :callerOrgId');
+    expect(orgReq.condition.expressionValues[':callerOrgId']).toBe('cluba');
+
+    expect(() =>
+      checkInRequest({
+        args: { eventId: 'ev-club-a', studentNumber: 'CS2024001' },
+        identity: {
+          username: 'uuid-nogroup',
+          groups: [],
+          claims: { name: 'Random User' },
+        },
+      })
+    ).toThrow('Unauthorized');
   });
 });

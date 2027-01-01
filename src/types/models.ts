@@ -1,16 +1,37 @@
-export type UserRole = 'Admin' | 'Volunteer';
+export type UserRole = 'SuperAdmin' | 'Admin' | 'Volunteer';
+
+export interface OrganizationRecord {
+  id: string;
+  name: string;
+  ownerEmail: string;
+  status: string;
+  maxEvents: number;
+  maxAttendeesPerEvent: number;
+  maxVolunteers: number;
+  adminGroup: string;
+  volunteerGroup: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
 
 export interface UserProfile {
   username: string;
   email: string;
   displayName: string;
   groups: string[];
+  isSuperAdmin: boolean;
   isAdmin: boolean;
   isVolunteer: boolean;
+  orgId: string | null;
+  adminGroup: string | null;
+  volunteerGroup: string | null;
 }
 
 export interface EventRecord {
   id: string;
+  orgId?: string | null;
+  adminGroup?: string | null;
+  volunteerGroup?: string | null;
   name: string;
   date: string;
   archived?: boolean | null;

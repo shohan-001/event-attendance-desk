@@ -26,6 +26,11 @@ import type {
 const AdminScreen = lazy(() =>
   import('./components/AdminScreen').then((m) => ({ default: m.AdminScreen }))
 );
+const SuperAdminScreen = lazy(() =>
+  import('./components/SuperAdminScreen').then((m) => ({
+    default: m.SuperAdminScreen,
+  }))
+);
 
 type EventTab = 'checkin' | 'summary' | 'admin';
 
@@ -472,6 +477,7 @@ export function App() {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [selectedEvent, setSelectedEvent] = useState<EventRecord | null>(null);
+  const [showPlatform, setShowPlatform] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [isFirstVisitGuide, setIsFirstVisitGuide] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
@@ -607,6 +613,16 @@ export function App() {
               <h1 className="topbar-brand-name">Attendance Desk</h1>
             </div>
             <div className="topbar-actions">
+              {profile.isSuperAdmin && (
+                <button
+                  type="button"
+                  className="btn-quiet"
+                  style={{ minHeight: '38px', padding: '0 12px' }}
+                  onClick={() => setShowPlatform((v) => !v)}
+                >
+                  {showPlatform ? 'Events' : 'Platform'}
+                </button>
+              )}
               <ThemeToggle theme={theme} onToggle={toggleTheme} />
               <AccountMenu
                 profile={profile}
@@ -621,15 +637,27 @@ export function App() {
           </header>
 
           <main className="main-container">
-            <EventListScreen
-              profile={profile}
-              autoEnterSingleActive
-              onSelectEvent={(ev) => setSelectedEvent(ev)}
-              onOpenInstallHelp={() => {
-                setIsFirstVisitGuide(false);
-                setShowHelp(true);
-              }}
-            />
+            {showPlatform && profile.isSuperAdmin ? (
+              <Suspense
+                fallback={
+                  <div className="empty-state">
+                    <p className="empty-state-title">Loading Platform monitor...</p>
+                  </div>
+                }
+              >
+                <SuperAdminScreen onBack={() => setShowPlatform(false)} />
+              </Suspense>
+            ) : (
+              <EventListScreen
+                profile={profile}
+                autoEnterSingleActive
+                onSelectEvent={(ev) => setSelectedEvent(ev)}
+                onOpenInstallHelp={() => {
+                  setIsFirstVisitGuide(false);
+                  setShowHelp(true);
+                }}
+              />
+            )}
           </main>
         </>
       ) : (

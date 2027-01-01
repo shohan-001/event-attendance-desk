@@ -16,12 +16,14 @@ export const auth = defineAuth({
       required: false,
     },
   },
-  groups: ['Admin', 'Volunteer'],
+  groups: ['SuperAdmin', 'Admin', 'Volunteer'],
   access: (allow) => [
     allow.resource(manageVolunteers).to([
       'listUsers',
+      'listUsersInGroup',
       'getUser',
       'createUser',
+      'createGroup',
       'addUserToGroup',
       'listGroupsForUser',
       'disableUser',

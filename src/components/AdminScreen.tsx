@@ -319,6 +319,31 @@ export function AdminScreen({
         contactToken = res.nextToken;
       } while (contactToken);
 
+      // Enforce organization attendee-per-event quota for non-SuperAdmin orgs
+      const tenantOrgId = event.orgId ?? profile.orgId ?? undefined;
+      const tenantAdminGroup = event.adminGroup ?? profile.adminGroup ?? undefined;
+      const tenantVolGroup =
+        event.volunteerGroup ?? profile.volunteerGroup ?? undefined;
+
+      if (!profile.isSuperAdmin && tenantOrgId) {
+        const orgRes = await client.models.Organization.get(
+          { id: tenantOrgId },
+          { authMode: 'userPool' }
+        );
+        const org = orgRes.data;
+        if (org?.status === 'suspended') {
+          throw new Error(
+            'Your organization is currently suspended. Contact the site administrator.'
+          );
+        }
+        const maxPerEvent = org?.maxAttendeesPerEvent ?? 500;
+        if (rowsToImport.length > maxPerEvent) {
+          throw new Error(
+            `Free-tier limit is ${maxPerEvent} attendees per event (this sheet has ${rowsToImport.length}).`
+          );
+        }
+      }
+
       let createdCount = 0;
       let updatedCount = 0;
       let preservedCheckIns = 0;
@@ -363,6 +388,9 @@ export function AdminScreen({
             {
               eventId: event.id,
               studentNumber: row.studentNumber,
+              orgId: tenantOrgId,
+              adminGroup: tenantAdminGroup,
+              volunteerGroup: tenantVolGroup,
               name: row.name,
               gender: row.gender,
               rsvp: row.rsvp,
@@ -383,6 +411,8 @@ export function AdminScreen({
         const contactPayload = {
           eventId: event.id,
           studentNumber: row.studentNumber,
+          orgId: tenantOrgId,
+          adminGroup: tenantAdminGroup,
           email: row.email,
           phone: row.phone,
           originalRow: JSON.stringify(row.originalRow),
