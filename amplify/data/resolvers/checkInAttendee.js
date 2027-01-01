@@ -2,24 +2,23 @@ import { util } from '@aws-appsync/utils';
 
 function resolveCallerTenant(identity) {
   const claims = (identity && identity.claims) || {};
-  const rawGroups =
+  const groups =
     (identity && identity.groups) || claims['cognito:groups'] || [];
-  const groups = Array.isArray(rawGroups) ? rawGroups : [];
 
-  const isGlobal = groups.includes('SuperAdmin') || groups.includes('Admin');
-  const isLegacyVolunteer = groups.includes('Volunteer');
-
+  let isGlobal = false;
+  let isLegacyVolunteer = false;
   let orgId = null;
-  for (let i = 0; i < groups.length; i += 1) {
-    const g = groups[i];
-    if (typeof g === 'string' && g.startsWith('org_')) {
+
+  for (const g of groups) {
+    if (g === 'SuperAdmin' || g === 'Admin') {
+      isGlobal = true;
+    } else if (g === 'Volunteer') {
+      isLegacyVolunteer = true;
+    } else if (!orgId && g && g.startsWith('org_')) {
       if (g.endsWith('_admin')) {
         orgId = g.slice(4, g.length - 6);
-        break;
-      }
-      if (g.endsWith('_volunteer')) {
+      } else if (g.endsWith('_volunteer')) {
         orgId = g.slice(4, g.length - 10);
-        break;
       }
     }
   }
