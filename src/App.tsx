@@ -335,7 +335,7 @@ function EventWorkspace({
         <div className="connection-bar" role="status" aria-live="polite">
           <span>
             {connectionStatus === 'offline'
-              ? 'Offline. Changes cannot be saved until you reconnect.'
+              ? 'Offline. Check-ins and walk-ins will queue locally and sync on reconnect.'
               : 'Reconnecting to live updates...'}
           </span>
           <button type="button" onClick={() => void refetch()}>
@@ -376,6 +376,7 @@ function EventWorkspace({
             attendees={attendees}
             loading={loading}
             error={error}
+            connectionStatus={connectionStatus}
             drilldownFilter={drilldownFilter}
             onClearDrilldown={() => setDrilldownFilter(null)}
             onServerRecord={applyServerRecord}

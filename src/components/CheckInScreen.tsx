@@ -13,12 +13,15 @@ import {
   normalizeStudentNumber,
 } from '../lib/normalize';
 import { useAnimatedNumber } from '../hooks/useAnimatedNumber';
+import { useOfflineQueue } from '../hooks/useOfflineQueue';
+import { isLikelyNetworkError } from '../lib/offlineQueue';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Toast } from './Toast';
 import type { CheckInActionOutcome } from './ScanDialog';
 import type {
   ActiveDrilldownFilter,
   AttendeeRecord,
+  ConnectionStatus,
   PresenceFilter,
 } from '../types/models';
 
@@ -33,6 +36,7 @@ interface CheckInScreenProps {
   attendees: AttendeeRecord[];
   loading: boolean;
   error: string | null;
+  connectionStatus?: ConnectionStatus;
   drilldownFilter: ActiveDrilldownFilter | null;
   onClearDrilldown: () => void;
   onServerRecord: (record: AttendeeRecord) => void;
@@ -78,6 +82,7 @@ export function CheckInScreen({
   attendees,
   loading,
   error,
+  connectionStatus = 'connected',
   drilldownFilter,
   onClearDrilldown,
   onServerRecord,
@@ -97,6 +102,24 @@ export function CheckInScreen({
   } | null>(null);
   const [confirmUndoTarget, setConfirmUndoTarget] =
     useState<AttendeeRecord | null>(null);
+
+  const {
+    queuedActions,
+    queuedByStudent,
+    syncing,
+    syncNotice,
+    clearSyncNotice,
+    queueCheckIn,
+    queueUndo,
+    queueWalkIn,
+    cancelQueuedAction,
+    syncNow,
+  } = useOfflineQueue({
+    eventId,
+    connectionStatus,
+    onServerRecord,
+    onRefetch,
+  });
 
   // Walk-in form & scanner state
   const [showScanner, setShowScanner] = useState(false);
@@ -188,6 +211,24 @@ export function CheckInScreen({
     const key = attendee.studentNumber;
     setPendingKeys((p) => ({ ...p, [key]: true }));
     setNotice(null);
+    clearSyncNotice();
+
+    if (connectionStatus === 'offline' || navigator.onLine === false) {
+      try {
+        const res = await queueCheckIn(attendee);
+        const msg = res.cancelled
+          ? `Cancelled queued undo for ${attendee.name}`
+          : `Queued check-in offline for ${attendee.name}`;
+        setToast({ message: msg });
+        return { status: 'checked_in', message: msg };
+      } finally {
+        setPendingKeys((p) => {
+          const next = { ...p };
+          delete next[key];
+          return next;
+        });
+      }
+    }
 
     try {
       const client = getDataClient();
@@ -238,6 +279,12 @@ export function CheckInScreen({
 
       return { status: 'error', message: 'Check-in returned no data.' };
     } catch (err) {
+      if (isLikelyNetworkError(err)) {
+        await queueCheckIn(attendee);
+        const msg = `Offline — queued check-in for ${attendee.name}`;
+        setToast({ message: msg });
+        return { status: 'checked_in', message: msg };
+      }
       const msg =
         err instanceof Error
           ? err.message
@@ -274,7 +321,27 @@ export function CheckInScreen({
     const key = attendee.studentNumber;
     setPendingKeys((p) => ({ ...p, [key]: true }));
     setNotice(null);
+    clearSyncNotice();
     setToast(null);
+
+    if (connectionStatus === 'offline' || navigator.onLine === false) {
+      try {
+        const res = await queueUndo(attendee);
+        setToast({
+          message: res.cancelled
+            ? `Cancelled queued check-in for ${attendee.name}`
+            : `Queued undo offline for ${attendee.name}`,
+        });
+      } finally {
+        setConfirmUndoTarget(null);
+        setPendingKeys((p) => {
+          const next = { ...p };
+          delete next[key];
+          return next;
+        });
+      }
+      return;
+    }
 
     try {
       const client = getDataClient();
@@ -312,10 +379,15 @@ export function CheckInScreen({
         setToast({ message: `Undid check-in for ${attendee.name}` });
       }
     } catch (err) {
-      setNotice({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Undo failed. Try again.',
-      });
+      if (isLikelyNetworkError(err)) {
+        await queueUndo(attendee);
+        setToast({ message: `Offline — queued undo for ${attendee.name}` });
+      } else {
+        setNotice({
+          type: 'error',
+          text: err instanceof Error ? err.message : 'Undo failed. Try again.',
+        });
+      }
     } finally {
       setConfirmUndoTarget(null);
       setPendingKeys((p) => {
@@ -331,11 +403,34 @@ export function CheckInScreen({
     if (!walkInName.trim()) return;
     setSavingWalkIn(true);
     setNotice(null);
+    clearSyncNotice();
+
+    const normalizedId = normalizeStudentNumber(walkInStudentNumber);
+
+    if (connectionStatus === 'offline' || navigator.onLine === false) {
+      try {
+        await queueWalkIn({
+          name: walkInName.trim(),
+          studentNumber: normalizedId || undefined,
+          foodPreference: walkInFood.trim() || undefined,
+          gender: walkInGender.trim() || undefined,
+        });
+        setToast({ message: `Queued walk-in offline: ${walkInName.trim()}` });
+        setWalkInName('');
+        setWalkInStudentNumber('');
+        setWalkInFood('');
+        setWalkInGender('');
+        setQuery('');
+        setShowWalkIn(false);
+      } finally {
+        setSavingWalkIn(false);
+      }
+      return;
+    }
 
     try {
       const client = getDataClient();
       const idToken = await getIdToken();
-      const normalizedId = normalizeStudentNumber(walkInStudentNumber);
       const res = await client.mutations.addWalkIn(
         {
           eventId,
@@ -379,10 +474,26 @@ export function CheckInScreen({
         setShowWalkIn(false);
       }
     } catch (err) {
-      setNotice({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Could not add walk-in.',
-      });
+      if (isLikelyNetworkError(err)) {
+        await queueWalkIn({
+          name: walkInName.trim(),
+          studentNumber: normalizedId || undefined,
+          foodPreference: walkInFood.trim() || undefined,
+          gender: walkInGender.trim() || undefined,
+        });
+        setToast({ message: `Offline — queued walk-in: ${walkInName.trim()}` });
+        setWalkInName('');
+        setWalkInStudentNumber('');
+        setWalkInFood('');
+        setWalkInGender('');
+        setQuery('');
+        setShowWalkIn(false);
+      } else {
+        setNotice({
+          type: 'error',
+          text: err instanceof Error ? err.message : 'Could not add walk-in.',
+        });
+      }
     } finally {
       setSavingWalkIn(false);
     }
@@ -397,19 +508,39 @@ export function CheckInScreen({
           </div>
         )}
 
-        {notice && (
+        {(notice || syncNotice) && (
           <div
             className={`banner ${
-              notice.type === 'ok'
+              (notice ?? syncNotice)!.type === 'ok'
                 ? 'banner-ok'
-                : notice.type === 'warn'
+                : (notice ?? syncNotice)!.type === 'warn'
                   ? 'banner-warn'
                   : 'banner-error'
             }`}
             role="status"
             style={{ marginBottom: 0 }}
           >
-            {notice.text}
+            {(notice ?? syncNotice)!.text}
+          </div>
+        )}
+
+        {queuedActions.length > 0 && (
+          <div className="queue-bar" role="status" aria-live="polite">
+            <span>
+              <strong>
+                {queuedActions.length} queued offline
+              </strong>{' '}
+              — waiting for server confirmation
+            </span>
+            <button
+              type="button"
+              className="btn-quiet"
+              style={{ minHeight: '36px', padding: '0 12px' }}
+              disabled={syncing || connectionStatus === 'offline'}
+              onClick={() => void syncNow()}
+            >
+              {syncing ? 'Syncing...' : 'Sync now'}
+            </button>
           </div>
         )}
 
@@ -668,6 +799,7 @@ export function CheckInScreen({
           <div className="attendee-list" role="list" aria-label="Attendees">
             {filtered.map((att) => {
               const isSaving = Boolean(pendingKeys[att.studentNumber]);
+              const queuedAction = queuedByStudent.get(att.studentNumber);
               const isImportedAttendance =
                 att.present && att.checkedInBy === 'Imported';
               const dietDotClass = getDietDotClass(att.foodPreference);
@@ -676,7 +808,7 @@ export function CheckInScreen({
                 <div
                   key={att.studentNumber}
                   role="listitem"
-                  className={`attendee-row${att.present ? ' is-present' : ''}`}
+                  className={`attendee-row${att.present ? ' is-present' : ''}${queuedAction ? ' is-queued' : ''}`}
                 >
                   <div className="attendee-left">
                     <div className="attendee-avatar" aria-hidden="true">
@@ -702,24 +834,42 @@ export function CheckInScreen({
                         )}
                       </div>
 
-                      {att.present && (
-                        <div className="attendee-status">
+                      {queuedAction ? (
+                        <div className="attendee-status is-queued">
                           <span>
-                            {isImportedAttendance
-                              ? 'Marked in sheet'
-                              : `Present${
-                                  att.checkedInAt
-                                    ? ` · ${formatCheckInTime(att.checkedInAt)}`
-                                    : ''
-                                }${att.checkedInBy ? ` · ${att.checkedInBy}` : ''}`}
+                            {queuedAction.type === 'check_in'
+                              ? 'Queued offline · check-in pending sync'
+                              : 'Queued offline · undo pending sync'}
                           </span>
                         </div>
+                      ) : (
+                        att.present && (
+                          <div className="attendee-status">
+                            <span>
+                              {isImportedAttendance
+                                ? 'Marked in sheet'
+                                : `Present${
+                                    att.checkedInAt
+                                      ? ` · ${formatCheckInTime(att.checkedInAt)}`
+                                      : ''
+                                  }${att.checkedInBy ? ` · ${att.checkedInBy}` : ''}`}
+                            </span>
+                          </div>
+                        )
                       )}
                     </div>
                   </div>
 
                   <div className="attendee-actions">
-                    {!att.present ? (
+                    {queuedAction ? (
+                      <button
+                        type="button"
+                        className="btn-quiet"
+                        onClick={() => void cancelQueuedAction(queuedAction.id)}
+                      >
+                        Cancel
+                      </button>
+                    ) : !att.present ? (
                       <button
                         type="button"
                         className="btn-present checkin-action-btn"

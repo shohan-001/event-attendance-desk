@@ -55,6 +55,7 @@ flowchart TD
 - **Atomic conditional writes**: `checkInAttendee` requires `attribute_exists(eventId)` and `present != true`. Concurrent check-ins keep the first timestamp/volunteer and return `"Already checked in by <name>"` to the second; nonexistent student numbers are rejected without creating ghost records.
 - **Desk ergonomics**: Sticky progress bar (`53 / 63 · 84% present`), search (`Name or student no.`), segmented filter (`All` / `Not arrived` / `Present`), neutral initials avatars with quiet `6px` diet dots, server-confirmed green state, Undo toast, confirmation dialog before undoing another volunteer's check-in, pre-filled **Add as walk-in** on empty search, `"Marked in sheet"` for pre-marked rows, and offline/reconnecting banner with automatic refetch.
 - **QR & Barcode Student ID Scanning**: Lazy-loaded camera scanner (`@zxing/browser`) supporting QR codes and 1D student ID barcodes (`CODE_128`, `CODE_39`, `EAN_13`, `CODABAR`, `ITF`) on phones and laptops, with smart ID extraction (raw IDs, slash-stripped barcodes, URLs, JSON), duplicate-scan cooldown, optional **Auto check-in on match**, and one-tap **Add as walk-in** for unrecognized IDs.
+- **Offline Check-In Queue (IndexedDB)**: When venue signal drops, check-ins, undos, and walk-ins queue locally in IndexedDB with an honest amber `"Queued offline"` status (never showing green until the server confirms). Opposite offline actions cancel each other cleanly, and reconnecting automatically replays the queue in FIFO order through the same conditional DynamoDB writes.
 - **Desktop Live Overview & Meal Counts**: On desktop (`>= 1024px`), a sticky right rail shows live `Present` / `Not arrived` KPI tiles (with smooth number tweening), registered vs. walk-in totals, and live `Meal counts` progress bars alongside the attendee list.
 
 ### Design System & Theming
@@ -123,7 +124,7 @@ npm run build          # Production Vite build
 - [x] **Dark & Light Themes + Desktop Live Rail** — Matched `Ink` Dark/Light themes with persisted header toggle, live overview KPIs, and meal count bars.
 - [x] **Custom Domain** — Connected `events.isharaka.tech` via Cloudflare DNS and AWS Amplify Hosting.
 - [x] **QR / Barcode Student ID Scanning** — Scan student IDs with the phone camera directly into check-in.
-- [ ] **Offline Check-In Queue** — Queue check-ins in IndexedDB when venue signal drops and replay via conditional writes on reconnect.
+- [x] **Offline Check-In Queue** — Queue check-ins in IndexedDB when venue signal drops and replay via conditional writes on reconnect.
 - [ ] **Multi-Session Checkpoints** — Track registration, meals, and workshop sessions on one attendee list.
 - [ ] **Inline Attendee Editing & Event Archiving** — Edit individual records without re-importing and archive past events.
 - [ ] **Amazon SES Email Delivery** — Move off Cognito's default email sender to verified SES delivery for password resets and invites.
