@@ -4,12 +4,10 @@ import {
   CognitoIdentityProviderClient,
   CreateGroupCommand,
 } from '@aws-sdk/client-cognito-identity-provider';
-import { DynamoDBClient, PutItemCommand } from '@aws-sdk/client-dynamodb';
 import { renderWelcomeEmail } from '../shared/emailTemplates';
 import { sendResendEmail } from '../shared/resend';
 
 const cognito = new CognitoIdentityProviderClient({});
-const dynamodb = new DynamoDBClient({});
 
 const DEFAULT_MAX_EVENTS = 3;
 const DEFAULT_MAX_ATTENDEES = 500;
@@ -53,7 +51,8 @@ export const handler = async (event: PostConfirmationEvent) => {
 
   const attrs = event.request.userAttributes ?? {};
   const email = (attrs.email || '').trim().toLowerCase();
-  const organizerName = (attrs.name || '').trim() || email.split('@')[0] || 'Organizer';
+  const organizerName =
+    (attrs.name || '').trim() || email.split('@')[0] || 'Organizer';
   const clubName =
     (event.request.clientMetadata?.clubName || '').trim() ||
     `${organizerName}'s Workspace`;
@@ -80,30 +79,6 @@ export const handler = async (event: PostConfirmationEvent) => {
       GroupName: adminGroup,
     })
   );
-
-  const tableName = process.env.ORGANIZATION_TABLE_NAME?.trim();
-  if (tableName) {
-    const now = new Date().toISOString();
-    await dynamodb.send(
-      new PutItemCommand({
-        TableName: tableName,
-        Item: {
-          id: { S: orgId },
-          name: { S: clubName },
-          ownerEmail: { S: email },
-          status: { S: 'active' },
-          maxEvents: { N: String(DEFAULT_MAX_EVENTS) },
-          maxAttendeesPerEvent: { N: String(DEFAULT_MAX_ATTENDEES) },
-          maxVolunteers: { N: String(DEFAULT_MAX_VOLUNTEERS) },
-          adminGroup: { S: adminGroup },
-          volunteerGroup: { S: volunteerGroup },
-          createdAt: { S: now },
-          updatedAt: { S: now },
-          __typename: { S: 'Organization' },
-        },
-      })
-    );
-  }
 
   if (email) {
     const appUrl =

@@ -289,6 +289,14 @@ export function SignInScreen({ onSignedIn }: SignInScreenProps) {
         },
       });
 
+      try {
+        if (clubName.trim()) {
+          window.localStorage.setItem('deskpass_pending_org_name', clubName.trim());
+        }
+      } catch {
+        // Ignore storage restrictions
+      }
+
       const signed = await signIn({
         username: email.trim().toLowerCase(),
         password,
