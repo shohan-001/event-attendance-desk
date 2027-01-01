@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useMemo,
   useState,
@@ -13,11 +15,16 @@ import {
 import { useAnimatedNumber } from '../hooks/useAnimatedNumber';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Toast } from './Toast';
+import type { CheckInActionOutcome } from './ScanDialog';
 import type {
   ActiveDrilldownFilter,
   AttendeeRecord,
   PresenceFilter,
 } from '../types/models';
+
+const ScanDialog = lazy(() =>
+  import('./ScanDialog').then((m) => ({ default: m.ScanDialog }))
+);
 
 interface CheckInScreenProps {
   eventId: string;
@@ -91,7 +98,8 @@ export function CheckInScreen({
   const [confirmUndoTarget, setConfirmUndoTarget] =
     useState<AttendeeRecord | null>(null);
 
-  // Walk-in form state
+  // Walk-in form & scanner state
+  const [showScanner, setShowScanner] = useState(false);
   const [showWalkIn, setShowWalkIn] = useState(false);
   const [walkInName, setWalkInName] = useState('');
   const [walkInStudentNumber, setWalkInStudentNumber] = useState('');
@@ -174,7 +182,9 @@ export function CheckInScreen({
     setShowWalkIn(true);
   }
 
-  async function handleCheckIn(attendee: AttendeeRecord) {
+  async function handleCheckIn(
+    attendee: AttendeeRecord
+  ): Promise<CheckInActionOutcome> {
     const key = attendee.studentNumber;
     setPendingKeys((p) => ({ ...p, [key]: true }));
     setNotice(null);
@@ -196,10 +206,11 @@ export function CheckInScreen({
         if (msg.startsWith('Already checked in by')) {
           setNotice({ type: 'warn', text: msg });
           await onRefetch();
+          return { status: 'already_checked_in', message: msg };
         } else {
           setNotice({ type: 'error', text: msg });
+          return { status: 'error', message: msg };
         }
-        return;
       }
 
       if (res.data) {
@@ -217,19 +228,25 @@ export function CheckInScreen({
           walkIn: Boolean(res.data.walkIn),
         };
         onServerRecord(updated);
+        const msg = `Checked in ${updated.name}`;
         setToast({
-          message: `Checked in ${updated.name}`,
+          message: msg,
           attendee: updated,
         });
+        return { status: 'checked_in', message: msg, attendee: updated };
       }
+
+      return { status: 'error', message: 'Check-in returned no data.' };
     } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Check-in failed. Check your connection and try again.';
       setNotice({
         type: 'error',
-        text:
-          err instanceof Error
-            ? err.message
-            : 'Check-in failed. Check your connection and try again.',
+        text: msg,
       });
+      return { status: 'error', message: msg };
     } finally {
       setPendingKeys((p) => {
         const next = { ...p };
@@ -417,17 +434,35 @@ export function CheckInScreen({
               </span>
               <span className="progress-pct">{animatedPct}% present</span>
             </div>
-            <button
-              type="button"
-              className="btn-quiet"
-              style={{ minHeight: '38px', padding: '0 14px' }}
-              onClick={() =>
-                showWalkIn ? setShowWalkIn(false) : openWalkInWithPrefill()
-              }
-              aria-expanded={showWalkIn}
-            >
-              {showWalkIn ? 'Close walk-in' : 'Add walk-in'}
-            </button>
+            <div className="progress-actions">
+              <button
+                type="button"
+                className="btn-quiet"
+                style={{ minHeight: '38px', padding: '0 12px' }}
+                onClick={() => setShowScanner(true)}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path
+                    d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2M7 12h10"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                  />
+                </svg>
+                <span>Scan</span>
+              </button>
+              <button
+                type="button"
+                className="btn-quiet"
+                style={{ minHeight: '38px', padding: '0 12px' }}
+                onClick={() =>
+                  showWalkIn ? setShowWalkIn(false) : openWalkInWithPrefill()
+                }
+                aria-expanded={showWalkIn}
+              >
+                {showWalkIn ? 'Close walk-in' : 'Walk-in'}
+              </button>
+            </div>
           </div>
 
           <div
@@ -777,6 +812,18 @@ export function CheckInScreen({
           </section>
         )}
       </aside>
+
+      {showScanner && (
+        <Suspense fallback={null}>
+          <ScanDialog
+            attendees={attendees}
+            onCheckIn={handleCheckIn}
+            onSearchWithQuery={(q) => setQuery(q)}
+            onAddWalkIn={(studentNum) => openWalkInWithPrefill(studentNum)}
+            onClose={() => setShowScanner(false)}
+          />
+        </Suspense>
+      )}
 
       {toast && (
         <Toast
