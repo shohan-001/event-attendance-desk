@@ -244,27 +244,28 @@ export function SuperAdminScreen({ onBack }: SuperAdminScreenProps) {
   return (
     <div className="stack">
       <div className="row-between">
+        <h2 style={{ margin: 0, fontSize: 'var(--text-xl)' }}>
+          Platform monitor
+        </h2>
         <div className="row">
+          <button
+            type="button"
+            className="btn-quiet"
+            style={{ minHeight: '36px', padding: '0 12px' }}
+            disabled={loading}
+            onClick={() => void loadPlatformData()}
+          >
+            Refresh
+          </button>
           <button
             type="button"
             className="btn-quiet"
             style={{ minHeight: '36px', padding: '0 12px' }}
             onClick={onBack}
           >
-            Events
+            Back
           </button>
-          <h2 style={{ margin: 0, fontSize: 'var(--text-xl)' }}>
-            Platform monitor
-          </h2>
         </div>
-        <button
-          type="button"
-          className="btn-quiet"
-          disabled={loading}
-          onClick={() => void loadPlatformData()}
-        >
-          Refresh
-        </button>
       </div>
 
       {error && (
