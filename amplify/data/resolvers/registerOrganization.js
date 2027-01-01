@@ -1,23 +1,14 @@
 import { util } from '@aws-appsync/utils';
 
-/**
- * Registers the Organization record for a newly signed-up Org Admin on first load.
- * Derives orgId, adminGroup, volunteerGroup, and ownerEmail strictly from verified JWT claims,
- * and hardcodes free-tier defaults (status: active, 3 events, 500 attendees, 10 accounts)
- * with condition attribute_not_exists(id) so quotas can never be forged by the client.
- */
 export function request(ctx) {
   const claims = (ctx.identity && ctx.identity.claims) || {};
-  const rawGroups =
+  const groups =
     (ctx.identity && ctx.identity.groups) || claims['cognito:groups'] || [];
-  const groups = Array.isArray(rawGroups) ? rawGroups : [];
 
   let orgId = null;
-  for (let i = 0; i < groups.length; i += 1) {
-    const g = groups[i];
-    if (typeof g === 'string' && g.startsWith('org_') && g.endsWith('_admin')) {
+  for (const g of groups) {
+    if (!orgId && g && g.startsWith('org_') && g.endsWith('_admin')) {
       orgId = g.slice(4, g.length - 6);
-      break;
     }
   }
 
@@ -25,10 +16,11 @@ export function request(ctx) {
     util.unauthorized();
   }
 
-  const ownerEmail = String(claims.email || '').trim().toLowerCase() || 'unknown';
+  const rawEmail = claims.email || '';
+  const ownerEmail = rawEmail.trim().toLowerCase() || 'unknown';
   const requestedName = (ctx.args.name || '').trim();
-  const fallbackName = String(claims.name || ownerEmail.split('@')[0] || 'My') + "'s Workspace";
-  const name = requestedName || fallbackName;
+  const baseLabel = claims.name || ownerEmail.split('@')[0] || 'My';
+  const name = requestedName || `${baseLabel}'s Workspace`;
   const now = util.time.nowISO8601();
 
   return {
