@@ -6,7 +6,7 @@ import {
   type CSSProperties,
   type FormEvent,
 } from 'react';
-import { getDataClient } from '../lib/amplify';
+import { getDataClient, getIdToken } from '../lib/amplify';
 import type { EventRecord, UserProfile } from '../types/models';
 
 interface EventListScreenProps {
@@ -93,6 +93,34 @@ export function EventListScreen({
     setLoading(true);
     try {
       const client = getDataClient();
+
+      // Ensure newly signed-up Org Admin has their Organization record registered
+      if (!profile.isSuperAdmin && profile.isAdmin && profile.orgId) {
+        try {
+          const existingOrg = await client.models.Organization.get(
+            { id: profile.orgId },
+            { authMode: 'userPool' }
+          );
+          if (!existingOrg.data) {
+            let pendingName = '';
+            try {
+              pendingName =
+                window.localStorage.getItem('deskpass_pending_org_name') ?? '';
+              window.localStorage.removeItem('deskpass_pending_org_name');
+            } catch {
+              // Ignore
+            }
+            const idToken = await getIdToken();
+            await client.mutations.registerOrganization(
+              { name: pendingName || undefined },
+              { authMode: 'userPool', authToken: idToken }
+            );
+          }
+        } catch {
+          // Non-fatal; retried on next load
+        }
+      }
+
       const res = await client.models.Event.list({ authMode: 'userPool' });
       if (res.errors && res.errors.length > 0) {
         throw new Error(res.errors[0].message);

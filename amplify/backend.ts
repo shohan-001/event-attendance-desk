@@ -35,16 +35,11 @@ if (sesIdentityArn) {
   };
 }
 
-// Least-privilege DynamoDB access & env vars for PostConfirmation and BroadcastEmail
+// broadcastEmail lives in the data stack, so granting read access to Organization table
+// stays strictly inside the data stack (zero cross-stack circular dependency).
 const orgTable = backend.data.resources.tables['Organization'];
 if (orgTable) {
-  orgTable.grantWriteData(backend.postConfirmation.resources.lambda);
   orgTable.grantReadData(backend.broadcastEmail.resources.lambda);
-
-  backend.postConfirmation.addEnvironment(
-    'ORGANIZATION_TABLE_NAME',
-    orgTable.tableName
-  );
   backend.broadcastEmail.addEnvironment(
     'ORGANIZATION_TABLE_NAME',
     orgTable.tableName

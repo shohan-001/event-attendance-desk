@@ -326,6 +326,20 @@ const schema = a.schema({
     .returns(a.ref('BroadcastEmailResult'))
     .authorization((allow) => [allow.groups(['SuperAdmin', 'Admin'])])
     .handler(a.handler.function(broadcastEmail)),
+
+  registerOrganization: a
+    .mutation()
+    .arguments({
+      name: a.string(),
+    })
+    .returns(a.ref('Organization'))
+    .authorization((allow) => [allow.authenticated()])
+    .handler(
+      a.handler.custom({
+        dataSource: a.ref('Organization'),
+        entry: './resolvers/registerOrganization.js',
+      })
+    ),
 });
 
 export type Schema = ClientSchema<typeof schema>;
