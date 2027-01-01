@@ -7,6 +7,7 @@ const schema = a.schema({
       name: a.string().required(),
       date: a.date().required(),
       archived: a.boolean().default(false),
+      checkpoints: a.string().array(),
       originalHeaders: a.string().array(),
       attendees: a.hasMany('Attendee', 'eventId'),
     })
@@ -51,6 +52,27 @@ const schema = a.schema({
     })
     .identifier(['eventId', 'studentNumber'])
     .authorization((allow) => [allow.group('Admin')]),
+
+  /**
+   * Multi-session checkpoint marks (e.g. Lunch, Workshop A).
+   * Keyed by (eventId, markKey) where markKey = "<checkpoint>#<studentNumber>".
+   * Volunteers read via model and mutate only via conditional markCheckpoint/unmarkCheckpoint.
+   */
+  CheckpointMark: a
+    .model({
+      eventId: a.id().required(),
+      markKey: a.string().required(),
+      checkpoint: a.string().required(),
+      studentNumber: a.string().required(),
+      marked: a.boolean().required().default(true),
+      markedAt: a.datetime(),
+      markedBy: a.string(),
+    })
+    .identifier(['eventId', 'markKey'])
+    .authorization((allow) => [
+      allow.group('Admin'),
+      allow.group('Volunteer').to(['read']),
+    ]),
 
   /**
    * Atomic conditional check-in.
@@ -118,6 +140,54 @@ const schema = a.schema({
   onAttendeeActivity: a
     .subscription()
     .for([a.ref('checkInAttendee'), a.ref('undoCheckIn'), a.ref('addWalkIn')])
+    .arguments({
+      eventId: a.id().required(),
+    })
+    .authorization((allow) => [allow.groups(['Admin', 'Volunteer'])])
+    .handler(
+      a.handler.custom({
+        entry: './resolvers/onAttendeeActivity.js',
+      })
+    ),
+
+  /**
+   * Atomic conditional checkpoint mark (ID token claims only).
+   */
+  markCheckpoint: a
+    .mutation()
+    .arguments({
+      eventId: a.id().required(),
+      checkpoint: a.string().required(),
+      studentNumber: a.string().required(),
+    })
+    .returns(a.ref('CheckpointMark'))
+    .authorization((allow) => [allow.groups(['Admin', 'Volunteer'])])
+    .handler(
+      a.handler.custom({
+        dataSource: a.ref('CheckpointMark'),
+        entry: './resolvers/markCheckpoint.js',
+      })
+    ),
+
+  unmarkCheckpoint: a
+    .mutation()
+    .arguments({
+      eventId: a.id().required(),
+      checkpoint: a.string().required(),
+      studentNumber: a.string().required(),
+    })
+    .returns(a.ref('CheckpointMark'))
+    .authorization((allow) => [allow.groups(['Admin', 'Volunteer'])])
+    .handler(
+      a.handler.custom({
+        dataSource: a.ref('CheckpointMark'),
+        entry: './resolvers/unmarkCheckpoint.js',
+      })
+    ),
+
+  onCheckpointActivity: a
+    .subscription()
+    .for([a.ref('markCheckpoint'), a.ref('unmarkCheckpoint')])
     .arguments({
       eventId: a.id().required(),
     })

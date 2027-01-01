@@ -25,9 +25,11 @@ import {
 } from '../lib/spreadsheet';
 import { ConfirmDialog } from './ConfirmDialog';
 import { AdminAttendeesPanel } from './AdminAttendeesPanel';
+import { AdminCheckpointsPanel } from './AdminCheckpointsPanel';
 import type {
   AttendeeContactRecord,
   AttendeeRecord,
+  CheckpointMarkRecord,
   EventRecord,
   UserProfile,
 } from '../types/models';
@@ -44,7 +46,13 @@ interface AdminScreenProps {
   onOpenInvite: (credential?: InviteCredential) => void;
 }
 
-type AdminSection = 'import' | 'attendees' | 'export' | 'volunteers' | 'danger';
+type AdminSection =
+  | 'import'
+  | 'attendees'
+  | 'checkpoints'
+  | 'export'
+  | 'volunteers'
+  | 'danger';
 type ImportStep = 1 | 2 | 3 | 4;
 
 interface VolunteerAccount {
@@ -650,6 +658,33 @@ export function AdminScreen({
         nextToken = res.nextToken;
       } while (nextToken);
 
+      // Also clean up any CheckpointMark rows for this event
+      try {
+        let cpToken: string | null | undefined = undefined;
+        do {
+          const cpRes = (await client.models.CheckpointMark.list({
+            eventId: event.id,
+            limit: 500,
+            nextToken: cpToken ?? undefined,
+            authMode: 'userPool',
+          })) as {
+            data?: CheckpointMarkRecord[];
+            nextToken?: string | null;
+          };
+          for (const m of cpRes.data ?? []) {
+            if (m) {
+              await client.models.CheckpointMark.delete(
+                { eventId: m.eventId, markKey: m.markKey },
+                { authMode: 'userPool' }
+              );
+            }
+          }
+          cpToken = cpRes.nextToken;
+        } while (cpToken);
+      } catch {
+        // Non-fatal if no checkpoint marks exist
+      }
+
       if (mode === 'event') {
         await client.models.Event.delete(
           { id: event.id },
@@ -699,6 +734,17 @@ export function AdminScreen({
           }}
         >
           Attendees ({attendees.length})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={section === 'checkpoints'}
+          onClick={() => {
+            setStatus(null);
+            setSection('checkpoints');
+          }}
+        >
+          Checkpoints
         </button>
         <button
           type="button"
@@ -1067,6 +1113,14 @@ export function AdminScreen({
           attendees={attendees}
           onRefetch={onRefetch}
           onGoToImport={() => setSection('import')}
+          onStatus={setStatus}
+        />
+      )}
+
+      {section === 'checkpoints' && (
+        <AdminCheckpointsPanel
+          event={event}
+          onEventUpdated={onEventUpdated}
           onStatus={setStatus}
         />
       )}

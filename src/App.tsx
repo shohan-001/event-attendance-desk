@@ -9,6 +9,7 @@ import {
 import { signOut } from 'aws-amplify/auth';
 import { isAmplifyConfigured, loadUserProfile } from './lib/amplify';
 import { useEventAttendees } from './hooks/useEventAttendees';
+import { useEventCheckpoints } from './hooks/useEventCheckpoints';
 import { useTheme, type ThemeMode } from './hooks/useTheme';
 import { SignInScreen } from './components/SignInScreen';
 import { EventListScreen } from './components/EventListScreen';
@@ -244,6 +245,16 @@ function EventWorkspace({
     applyServerRecord,
   } = useEventAttendees(event.id);
 
+  const customCheckpoints = (event.checkpoints ?? []).filter(
+    (c): c is string => Boolean(c && c.trim())
+  );
+
+  const {
+    checkpointMarks,
+    applyCheckpointMark,
+    refetchCheckpointMarks,
+  } = useEventCheckpoints(event.id, customCheckpoints.length > 0);
+
   function handleDrilldown(filter: ActiveDrilldownFilter) {
     setDrilldownFilter(filter);
     setTab('checkin');
@@ -377,10 +388,14 @@ function EventWorkspace({
             loading={loading}
             error={error}
             connectionStatus={connectionStatus}
+            checkpoints={customCheckpoints}
+            checkpointMarks={checkpointMarks}
             drilldownFilter={drilldownFilter}
             onClearDrilldown={() => setDrilldownFilter(null)}
             onServerRecord={applyServerRecord}
+            onCheckpointMark={applyCheckpointMark}
             onRefetch={refetch}
+            onRefetchCheckpoints={refetchCheckpointMarks}
             onGoToImport={profile.isAdmin ? () => setTab('admin') : undefined}
           />
         )}

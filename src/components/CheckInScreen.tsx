@@ -21,9 +21,12 @@ import type { CheckInActionOutcome } from './ScanDialog';
 import type {
   ActiveDrilldownFilter,
   AttendeeRecord,
+  CheckpointMarkRecord,
   ConnectionStatus,
   PresenceFilter,
 } from '../types/models';
+
+const REGISTRATION_CHECKPOINT = '__registration__';
 
 const ScanDialog = lazy(() =>
   import('./ScanDialog').then((m) => ({ default: m.ScanDialog }))
@@ -37,10 +40,14 @@ interface CheckInScreenProps {
   loading: boolean;
   error: string | null;
   connectionStatus?: ConnectionStatus;
+  checkpoints?: string[];
+  checkpointMarks?: CheckpointMarkRecord[];
   drilldownFilter: ActiveDrilldownFilter | null;
   onClearDrilldown: () => void;
   onServerRecord: (record: AttendeeRecord) => void;
+  onCheckpointMark?: (record: CheckpointMarkRecord) => void;
   onRefetch: () => Promise<void>;
+  onRefetchCheckpoints?: () => Promise<void>;
   onGoToImport?: () => void;
 }
 
@@ -83,12 +90,19 @@ export function CheckInScreen({
   loading,
   error,
   connectionStatus = 'connected',
+  checkpoints = [],
+  checkpointMarks = [],
   drilldownFilter,
   onClearDrilldown,
   onServerRecord,
+  onCheckpointMark,
   onRefetch,
+  onRefetchCheckpoints,
   onGoToImport,
 }: CheckInScreenProps) {
+  const [activeCheckpoint, setActiveCheckpoint] = useState<string>(
+    REGISTRATION_CHECKPOINT
+  );
   const [query, setQuery] = useState('');
   const [presenceFilter, setPresenceFilter] = useState<PresenceFilter>('all');
   const [pendingKeys, setPendingKeys] = useState<Record<string, boolean>>({});
@@ -130,19 +144,41 @@ export function CheckInScreen({
   const [walkInGender, setWalkInGender] = useState('');
   const [savingWalkIn, setSavingWalkIn] = useState(false);
 
+  const isCustomCheckpoint =
+    activeCheckpoint !== REGISTRATION_CHECKPOINT &&
+    checkpoints.includes(activeCheckpoint);
+  const effectiveCheckpoint = isCustomCheckpoint
+    ? activeCheckpoint
+    : REGISTRATION_CHECKPOINT;
+
+  const activeCheckpointMarkMap = useMemo(() => {
+    const map = new Map<string, CheckpointMarkRecord>();
+    if (effectiveCheckpoint === REGISTRATION_CHECKPOINT) return map;
+    for (const m of checkpointMarks) {
+      if (m.checkpoint === effectiveCheckpoint && m.marked) {
+        map.set(m.studentNumber, m);
+      }
+    }
+    return map;
+  }, [checkpointMarks, effectiveCheckpoint]);
+
   const counts = useMemo(() => {
     let present = 0;
     let walkIns = 0;
     const mealMap = new Map<string, { label: string; present: number; total: number }>();
 
     for (const a of attendees) {
-      if (a.present) present += 1;
+      const isMarkedHere =
+        effectiveCheckpoint === REGISTRATION_CHECKPOINT
+          ? a.present
+          : activeCheckpointMarkMap.has(a.studentNumber);
+      if (isMarkedHere) present += 1;
       if (a.walkIn) walkIns += 1;
 
       const cat = normalizeFoodCategory(a.foodPreference);
       const entry = mealMap.get(cat) ?? { label: cat, present: 0, total: 0 };
       entry.total += 1;
-      if (a.present) entry.present += 1;
+      if (isMarkedHere) entry.present += 1;
       mealMap.set(cat, entry);
     }
 
@@ -169,7 +205,7 @@ export function CheckInScreen({
       progressRatio: total > 0 ? present / total : 0,
       mealRows,
     };
-  }, [attendees]);
+  }, [attendees, effectiveCheckpoint, activeCheckpointMarkMap]);
 
   const animatedPresent = useAnimatedNumber(counts.present);
   const animatedNotArrived = useAnimatedNumber(counts.notArrived);
@@ -178,8 +214,12 @@ export function CheckInScreen({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return attendees.filter((a) => {
-      if (presenceFilter === 'present' && !a.present) return false;
-      if (presenceFilter === 'not_arrived' && a.present) return false;
+      const isMarkedHere =
+        effectiveCheckpoint === REGISTRATION_CHECKPOINT
+          ? a.present
+          : activeCheckpointMarkMap.has(a.studentNumber);
+      if (presenceFilter === 'present' && !isMarkedHere) return false;
+      if (presenceFilter === 'not_arrived' && isMarkedHere) return false;
       if (drilldownFilter && !drilldownFilter.predicate(a)) return false;
       if (q) {
         const nameMatch = a.name.toLowerCase().includes(q);
@@ -188,7 +228,14 @@ export function CheckInScreen({
       }
       return true;
     });
-  }, [attendees, query, presenceFilter, drilldownFilter]);
+  }, [
+    attendees,
+    query,
+    presenceFilter,
+    drilldownFilter,
+    effectiveCheckpoint,
+    activeCheckpointMarkMap,
+  ]);
 
   const dismissToast = useCallback(() => setToast(null), []);
 
@@ -208,6 +255,10 @@ export function CheckInScreen({
   async function handleCheckIn(
     attendee: AttendeeRecord
   ): Promise<CheckInActionOutcome> {
+    if (effectiveCheckpoint !== REGISTRATION_CHECKPOINT) {
+      return handleMarkCheckpoint(attendee, effectiveCheckpoint);
+    }
+
     const key = attendee.studentNumber;
     setPendingKeys((p) => ({ ...p, [key]: true }));
     setNotice(null);
@@ -294,6 +345,124 @@ export function CheckInScreen({
         text: msg,
       });
       return { status: 'error', message: msg };
+    } finally {
+      setPendingKeys((p) => {
+        const next = { ...p };
+        delete next[key];
+        return next;
+      });
+    }
+  }
+
+  async function handleMarkCheckpoint(
+    attendee: AttendeeRecord,
+    checkpoint: string
+  ): Promise<CheckInActionOutcome> {
+    const key = attendee.studentNumber;
+    setPendingKeys((p) => ({ ...p, [key]: true }));
+    setNotice(null);
+    clearSyncNotice();
+
+    try {
+      const client = getDataClient();
+      const idToken = await getIdToken();
+      const res = await client.mutations.markCheckpoint(
+        {
+          eventId,
+          checkpoint,
+          studentNumber: attendee.studentNumber,
+        },
+        { authMode: 'userPool', authToken: idToken }
+      );
+
+      if (res.errors && res.errors.length > 0) {
+        const msg = res.errors[0].message || `Could not mark ${checkpoint}.`;
+        if (msg.startsWith('Already marked by')) {
+          setNotice({ type: 'warn', text: `${attendee.name}: ${msg}` });
+          if (onRefetchCheckpoints) await onRefetchCheckpoints();
+          return { status: 'already_checked_in', message: msg };
+        }
+        setNotice({ type: 'error', text: msg });
+        return { status: 'error', message: msg };
+      }
+
+      if (res.data) {
+        onCheckpointMark?.({
+          eventId: res.data.eventId,
+          markKey: res.data.markKey,
+          checkpoint: res.data.checkpoint,
+          studentNumber: res.data.studentNumber,
+          marked: Boolean(res.data.marked),
+          markedAt: res.data.markedAt ?? null,
+          markedBy: res.data.markedBy ?? null,
+        });
+        const msg = `Marked ${checkpoint} for ${attendee.name}`;
+        setToast({ message: msg });
+        return { status: 'checked_in', message: msg };
+      }
+
+      return { status: 'error', message: 'Mark returned no data.' };
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : `Could not mark ${checkpoint}.`;
+      setNotice({ type: 'error', text: msg });
+      return { status: 'error', message: msg };
+    } finally {
+      setPendingKeys((p) => {
+        const next = { ...p };
+        delete next[key];
+        return next;
+      });
+    }
+  }
+
+  async function handleUnmarkCheckpoint(
+    attendee: AttendeeRecord,
+    checkpoint: string
+  ) {
+    const key = attendee.studentNumber;
+    setPendingKeys((p) => ({ ...p, [key]: true }));
+    setNotice(null);
+    setToast(null);
+
+    try {
+      const client = getDataClient();
+      const res = await client.mutations.unmarkCheckpoint(
+        {
+          eventId,
+          checkpoint,
+          studentNumber: attendee.studentNumber,
+        },
+        { authMode: 'userPool' }
+      );
+
+      if (res.errors && res.errors.length > 0) {
+        setNotice({
+          type: 'error',
+          text: res.errors[0].message || `Could not undo ${checkpoint}.`,
+        });
+        if (onRefetchCheckpoints) await onRefetchCheckpoints();
+        return;
+      }
+
+      if (res.data) {
+        onCheckpointMark?.({
+          eventId: res.data.eventId,
+          markKey: res.data.markKey,
+          checkpoint: res.data.checkpoint,
+          studentNumber: res.data.studentNumber,
+          marked: Boolean(res.data.marked),
+          markedAt: res.data.markedAt ?? null,
+          markedBy: res.data.markedBy ?? null,
+        });
+        setToast({ message: `Undid ${checkpoint} for ${attendee.name}` });
+      }
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text:
+          err instanceof Error ? err.message : `Could not undo ${checkpoint}.`,
+      });
     } finally {
       setPendingKeys((p) => {
         const next = { ...p };
@@ -556,6 +725,36 @@ export function CheckInScreen({
         )}
 
         <section className="desk-controls-card" aria-label="Check-in controls">
+          {checkpoints.length > 0 && (
+            <div
+              className="checkpoint-bar"
+              role="tablist"
+              aria-label="Session checkpoint"
+            >
+              <button
+                type="button"
+                role="tab"
+                className="checkpoint-btn"
+                aria-selected={effectiveCheckpoint === REGISTRATION_CHECKPOINT}
+                onClick={() => setActiveCheckpoint(REGISTRATION_CHECKPOINT)}
+              >
+                Registration
+              </button>
+              {checkpoints.map((cp) => (
+                <button
+                  key={cp}
+                  type="button"
+                  role="tab"
+                  className="checkpoint-btn"
+                  aria-selected={effectiveCheckpoint === cp}
+                  onClick={() => setActiveCheckpoint(cp)}
+                >
+                  {cp}
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className="progress-header">
             <div className="progress-figures">
               <span className="progress-ratio">
@@ -563,7 +762,12 @@ export function CheckInScreen({
                 <span className="progress-ratio-sep">/</span>
                 {counts.all}
               </span>
-              <span className="progress-pct">{animatedPct}% present</span>
+              <span className="progress-pct">
+                {animatedPct}%{' '}
+                {effectiveCheckpoint === REGISTRATION_CHECKPOINT
+                  ? 'present'
+                  : effectiveCheckpoint.toLowerCase()}
+              </span>
             </div>
             <div className="progress-actions">
               <button
@@ -799,16 +1003,23 @@ export function CheckInScreen({
           <div className="attendee-list" role="list" aria-label="Attendees">
             {filtered.map((att) => {
               const isSaving = Boolean(pendingKeys[att.studentNumber]);
-              const queuedAction = queuedByStudent.get(att.studentNumber);
+              const isRegMode = effectiveCheckpoint === REGISTRATION_CHECKPOINT;
+              const cpMark = isRegMode
+                ? undefined
+                : activeCheckpointMarkMap.get(att.studentNumber);
+              const isMarked = isRegMode ? att.present : Boolean(cpMark?.marked);
+              const queuedAction = isRegMode
+                ? queuedByStudent.get(att.studentNumber)
+                : undefined;
               const isImportedAttendance =
-                att.present && att.checkedInBy === 'Imported';
+                isRegMode && att.present && att.checkedInBy === 'Imported';
               const dietDotClass = getDietDotClass(att.foodPreference);
 
               return (
                 <div
                   key={att.studentNumber}
                   role="listitem"
-                  className={`attendee-row${att.present ? ' is-present' : ''}${queuedAction ? ' is-queued' : ''}`}
+                  className={`attendee-row${isMarked ? ' is-present' : ''}${queuedAction ? ' is-queued' : ''}`}
                 >
                   <div className="attendee-left">
                     <div className="attendee-avatar" aria-hidden="true">
@@ -842,21 +1053,25 @@ export function CheckInScreen({
                               : 'Queued offline · undo pending sync'}
                           </span>
                         </div>
-                      ) : (
-                        att.present && (
-                          <div className="attendee-status">
-                            <span>
-                              {isImportedAttendance
+                      ) : isMarked ? (
+                        <div className="attendee-status">
+                          <span>
+                            {!isRegMode
+                              ? `${effectiveCheckpoint}${
+                                  cpMark?.markedAt
+                                    ? ` · ${formatCheckInTime(cpMark.markedAt)}`
+                                    : ''
+                                }${cpMark?.markedBy ? ` · ${cpMark.markedBy}` : ''}`
+                              : isImportedAttendance
                                 ? 'Marked in sheet'
                                 : `Present${
                                     att.checkedInAt
                                       ? ` · ${formatCheckInTime(att.checkedInAt)}`
                                       : ''
                                   }${att.checkedInBy ? ` · ${att.checkedInBy}` : ''}`}
-                            </span>
-                          </div>
-                        )
-                      )}
+                          </span>
+                        </div>
+                      ) : null}
                     </div>
                   </div>
 
@@ -869,21 +1084,32 @@ export function CheckInScreen({
                       >
                         Cancel
                       </button>
-                    ) : !att.present ? (
+                    ) : !isMarked ? (
                       <button
                         type="button"
                         className="btn-present checkin-action-btn"
                         disabled={isSaving}
                         onClick={() => void handleCheckIn(att)}
                       >
-                        {isSaving ? 'Saving...' : 'Check in'}
+                        {isSaving
+                          ? 'Saving...'
+                          : isRegMode
+                            ? 'Check in'
+                            : `Mark`}
                       </button>
                     ) : (
                       <button
                         type="button"
                         className="btn-quiet"
                         disabled={isSaving}
-                        onClick={() => requestUndo(att)}
+                        onClick={() =>
+                          isRegMode
+                            ? requestUndo(att)
+                            : void handleUnmarkCheckpoint(
+                                att,
+                                effectiveCheckpoint
+                              )
+                        }
                       >
                         {isSaving ? 'Saving...' : 'Undo'}
                       </button>
