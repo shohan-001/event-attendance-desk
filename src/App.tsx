@@ -608,9 +608,9 @@ export function App() {
           <header className="topbar">
             <div className="topbar-left">
               <span className="brand-mark" aria-hidden="true">
-                <span className="brand-mark-dot" />
+                <img src="/icon.svg" alt="" width="24" height="24" />
               </span>
-              <h1 className="topbar-brand-name">Attendance Desk</h1>
+              <h1 className="topbar-brand-name">DeskPass</h1>
             </div>
             <div className="topbar-actions">
               {profile.isSuperAdmin && (
