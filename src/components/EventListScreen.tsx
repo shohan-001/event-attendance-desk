@@ -134,6 +134,7 @@ export function EventListScreen({
         date: item.date,
         archived: Boolean(item.archived),
         checkpoints: item.checkpoints,
+        walkInFields: item.walkInFields,
         originalHeaders: item.originalHeaders,
         createdAt: item.createdAt,
         updatedAt: item.updatedAt,
