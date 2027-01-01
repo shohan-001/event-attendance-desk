@@ -27,10 +27,12 @@ function wrapEmailShell(params: {
   tag: string;
   heading: string;
   contentHtml: string;
+  appUrl: string;
   ctaLabel?: string;
   ctaUrl?: string;
   footerNote: string;
 }): string {
+  const logoUrl = `${params.appUrl.replace(/\/+$/, '')}/deskpass-logo.jpg`;
   const ctaBlock =
     params.ctaLabel && params.ctaUrl
       ? `<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:24px 0 8px 0;">
@@ -63,7 +65,7 @@ function wrapEmailShell(params: {
                 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
                   <tr>
                     <td style="vertical-align:middle;">
-                      <span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:#4cc38a;margin-right:10px;vertical-align:middle;"></span>
+                      <img src="${escapeHtml(logoUrl)}" width="28" height="28" alt="DeskPass" style="display:inline-block;width:28px;height:28px;border-radius:7px;vertical-align:middle;margin-right:10px;border:1px solid #262b38;" />
                       <span style="font-size:16px;font-weight:600;color:#eef0f5;letter-spacing:-0.01em;vertical-align:middle;">DeskPass</span>
                     </td>
                     <td align="right" style="vertical-align:middle;font-size:12px;color:#8e97ab;">
@@ -147,6 +149,7 @@ export function renderWelcomeEmail(params: {
     tag: 'Workspace ready',
     heading: 'Your DeskPass workspace is ready',
     contentHtml,
+    appUrl: params.appUrl,
     ctaLabel: 'Open DeskPass',
     ctaUrl: params.appUrl,
     footerNote: `Sent by DeskPass (${params.appUrl}). Your organization data is isolated to your workspace.`,
@@ -177,6 +180,7 @@ export function renderBroadcastEmail(params: {
     tag: 'Product update',
     heading: params.heading,
     contentHtml: renderParagraphs(params.body),
+    appUrl: params.appUrl,
     ctaLabel: params.ctaLabel?.trim() || undefined,
     ctaUrl: params.ctaUrl?.trim() || undefined,
     footerNote: `You are receiving this update as a DeskPass workspace organizer (${params.appUrl}).`,

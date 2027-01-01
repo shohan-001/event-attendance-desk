@@ -774,7 +774,7 @@ export function AdminScreen({
             setSection('checkpoints');
           }}
         >
-          Checkpoints
+          Settings
         </button>
         <button
           type="button"

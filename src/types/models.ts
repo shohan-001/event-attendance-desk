@@ -27,6 +27,19 @@ export interface UserProfile {
   volunteerGroup: string | null;
 }
 
+export type WalkInFieldKey =
+  | 'studentNumber'
+  | 'foodPreference'
+  | 'gender'
+  | 'email'
+  | 'phone';
+
+export const DEFAULT_WALKIN_FIELDS: WalkInFieldKey[] = [
+  'studentNumber',
+  'foodPreference',
+  'gender',
+];
+
 export interface EventRecord {
   id: string;
   orgId?: string | null;
@@ -36,6 +49,7 @@ export interface EventRecord {
   date: string;
   archived?: boolean | null;
   checkpoints?: (string | null)[] | null;
+  walkInFields?: (string | null)[] | null;
   originalHeaders?: (string | null)[] | null;
   createdAt?: string;
   updatedAt?: string;

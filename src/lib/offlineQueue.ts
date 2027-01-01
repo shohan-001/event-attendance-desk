@@ -23,6 +23,8 @@ export type OfflineAction =
       studentNumber?: string;
       foodPreference?: string;
       gender?: string;
+      email?: string;
+      phone?: string;
       queuedAt: string;
     };
 

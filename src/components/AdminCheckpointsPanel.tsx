@@ -1,6 +1,42 @@
 import { useState, type FormEvent } from 'react';
 import { getDataClient } from '../lib/amplify';
-import type { EventRecord } from '../types/models';
+import {
+  DEFAULT_WALKIN_FIELDS,
+  type EventRecord,
+  type WalkInFieldKey,
+} from '../types/models';
+
+const WALKIN_FIELD_OPTIONS: {
+  key: WalkInFieldKey;
+  label: string;
+  hint: string;
+}[] = [
+  {
+    key: 'studentNumber',
+    label: 'Student number',
+    hint: 'Auto-generated if left blank',
+  },
+  {
+    key: 'foodPreference',
+    label: 'Food preference',
+    hint: 'Shown in Meal counts & Summary',
+  },
+  {
+    key: 'gender',
+    label: 'Gender',
+    hint: 'Shown in Summary breakdown',
+  },
+  {
+    key: 'email',
+    label: 'Email address',
+    hint: 'Write-only for volunteers; readable by admins only',
+  },
+  {
+    key: 'phone',
+    label: 'Phone number',
+    hint: 'Write-only for volunteers; readable by admins only',
+  },
+];
 
 interface AdminCheckpointsPanelProps {
   event: EventRecord;
@@ -23,10 +59,47 @@ export function AdminCheckpointsPanel({
 }: AdminCheckpointsPanelProps) {
   const [newName, setNewName] = useState('');
   const [saving, setSaving] = useState(false);
+  const [savingFields, setSavingFields] = useState(false);
 
   const currentCheckpoints = (event.checkpoints ?? []).filter(
     (c): c is string => Boolean(c && c.trim())
   );
+
+  const activeWalkInFields: WalkInFieldKey[] =
+    event.walkInFields != null
+      ? (event.walkInFields.filter(Boolean) as WalkInFieldKey[])
+      : DEFAULT_WALKIN_FIELDS;
+
+  async function handleToggleWalkInField(key: WalkInFieldKey) {
+    const exists = activeWalkInFields.includes(key);
+    const next = exists
+      ? activeWalkInFields.filter((k) => k !== key)
+      : [...activeWalkInFields, key];
+
+    setSavingFields(true);
+    try {
+      const client = getDataClient();
+      const res = await client.models.Event.update(
+        { id: event.id, walkInFields: next },
+        { authMode: 'userPool' }
+      );
+      if (res.errors && res.errors.length > 0) {
+        throw new Error(res.errors[0].message);
+      }
+      onEventUpdated({ ...event, walkInFields: next });
+      onStatus({ type: 'ok', text: 'Updated walk-in form fields.' });
+    } catch (err) {
+      onStatus({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Could not update walk-in fields.',
+      });
+    } finally {
+      setSavingFields(false);
+    }
+  }
 
   async function saveCheckpoints(next: string[], message: string) {
     setSaving(true);
@@ -99,8 +172,40 @@ export function AdminCheckpointsPanel({
   );
 
   return (
-    <section className="section">
-      <h2>Session checkpoints</h2>
+    <div className="stack">
+      <section className="section" style={{ marginBottom: 0 }}>
+        <h2>Walk-in form fields</h2>
+        <p className="muted" style={{ marginTop: 0 }}>
+          Full name is always required. Choose which extra fields volunteers see
+          when adding a walk-in for this event.
+        </p>
+
+        <div className="attendee-list">
+          {WALKIN_FIELD_OPTIONS.map((opt) => {
+            const checked = activeWalkInFields.includes(opt.key);
+            return (
+              <label key={opt.key} className="admin-edit-row" style={{ cursor: 'pointer' }}>
+                <div className="admin-edit-summary">
+                  <div className="attendee-main">
+                    <div className="attendee-name">{opt.label}</div>
+                    <div className="attendee-meta">{opt.hint}</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={savingFields}
+                    onChange={() => void handleToggleWalkInField(opt.key)}
+                    style={{ width: '18px', height: '18px', accentColor: 'var(--present)' }}
+                  />
+                </div>
+              </label>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className="section">
+        <h2>Session checkpoints</h2>
       <p className="muted" style={{ marginTop: 0 }}>
         Registration is always the primary check-in. Add extra checkpoints
         (such as Lunch, T-Shirt, or Workshops) to track multiple sessions on the
@@ -179,6 +284,7 @@ export function AdminCheckpointsPanel({
           </div>
         )}
       </form>
-    </section>
+      </section>
+    </div>
   );
 }

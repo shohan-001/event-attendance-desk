@@ -18,12 +18,14 @@ import { isLikelyNetworkError } from '../lib/offlineQueue';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Toast } from './Toast';
 import type { CheckInActionOutcome } from './ScanDialog';
-import type {
-  ActiveDrilldownFilter,
-  AttendeeRecord,
-  CheckpointMarkRecord,
-  ConnectionStatus,
-  PresenceFilter,
+import {
+  DEFAULT_WALKIN_FIELDS,
+  type ActiveDrilldownFilter,
+  type AttendeeRecord,
+  type CheckpointMarkRecord,
+  type ConnectionStatus,
+  type PresenceFilter,
+  type WalkInFieldKey,
 } from '../types/models';
 
 const REGISTRATION_CHECKPOINT = '__registration__';
@@ -42,6 +44,7 @@ interface CheckInScreenProps {
   connectionStatus?: ConnectionStatus;
   checkpoints?: string[];
   checkpointMarks?: CheckpointMarkRecord[];
+  walkInFields?: WalkInFieldKey[];
   drilldownFilter: ActiveDrilldownFilter | null;
   onClearDrilldown: () => void;
   onServerRecord: (record: AttendeeRecord) => void;
@@ -92,6 +95,7 @@ export function CheckInScreen({
   connectionStatus = 'connected',
   checkpoints = [],
   checkpointMarks = [],
+  walkInFields = DEFAULT_WALKIN_FIELDS,
   drilldownFilter,
   onClearDrilldown,
   onServerRecord,
@@ -142,7 +146,15 @@ export function CheckInScreen({
   const [walkInStudentNumber, setWalkInStudentNumber] = useState('');
   const [walkInFood, setWalkInFood] = useState('');
   const [walkInGender, setWalkInGender] = useState('');
+  const [walkInEmail, setWalkInEmail] = useState('');
+  const [walkInPhone, setWalkInPhone] = useState('');
   const [savingWalkIn, setSavingWalkIn] = useState(false);
+
+  const showWalkInStudentId = walkInFields.includes('studentNumber');
+  const showWalkInFood = walkInFields.includes('foodPreference');
+  const showWalkInGender = walkInFields.includes('gender');
+  const showWalkInEmail = walkInFields.includes('email');
+  const showWalkInPhone = walkInFields.includes('phone');
 
   const isCustomCheckpoint =
     activeCheckpoint !== REGISTRATION_CHECKPOINT &&
@@ -574,21 +586,29 @@ export function CheckInScreen({
     setNotice(null);
     clearSyncNotice();
 
-    const normalizedId = normalizeStudentNumber(walkInStudentNumber);
+    const normalizedId = showWalkInStudentId
+      ? normalizeStudentNumber(walkInStudentNumber)
+      : '';
+    const trimmedEmail = showWalkInEmail ? walkInEmail.trim() : '';
+    const trimmedPhone = showWalkInPhone ? walkInPhone.trim() : '';
 
     if (connectionStatus === 'offline' || navigator.onLine === false) {
       try {
         await queueWalkIn({
           name: walkInName.trim(),
           studentNumber: normalizedId || undefined,
-          foodPreference: walkInFood.trim() || undefined,
-          gender: walkInGender.trim() || undefined,
+          foodPreference: showWalkInFood ? walkInFood.trim() || undefined : undefined,
+          gender: showWalkInGender ? walkInGender.trim() || undefined : undefined,
+          email: trimmedEmail || undefined,
+          phone: trimmedPhone || undefined,
         });
         setToast({ message: `Queued walk-in offline: ${walkInName.trim()}` });
         setWalkInName('');
         setWalkInStudentNumber('');
         setWalkInFood('');
         setWalkInGender('');
+        setWalkInEmail('');
+        setWalkInPhone('');
         setQuery('');
         setShowWalkIn(false);
       } finally {
@@ -605,8 +625,8 @@ export function CheckInScreen({
           eventId,
           name: walkInName.trim(),
           studentNumber: normalizedId || undefined,
-          foodPreference: walkInFood.trim() || undefined,
-          gender: walkInGender.trim() || undefined,
+          foodPreference: showWalkInFood ? walkInFood.trim() || undefined : undefined,
+          gender: showWalkInGender ? walkInGender.trim() || undefined : undefined,
         },
         { authMode: 'userPool', authToken: idToken }
       );
@@ -620,6 +640,21 @@ export function CheckInScreen({
       }
 
       if (res.data) {
+        if (trimmedEmail || trimmedPhone) {
+          try {
+            await client.mutations.saveWalkInContact(
+              {
+                eventId: res.data.eventId,
+                studentNumber: res.data.studentNumber,
+                email: trimmedEmail || undefined,
+                phone: trimmedPhone || undefined,
+              },
+              { authMode: 'userPool' }
+            );
+          } catch {
+            // Non-fatal: attendee is already checked in
+          }
+        }
         const created: AttendeeRecord = {
           eventId: res.data.eventId,
           studentNumber: res.data.studentNumber,
@@ -639,6 +674,8 @@ export function CheckInScreen({
         setWalkInStudentNumber('');
         setWalkInFood('');
         setWalkInGender('');
+        setWalkInEmail('');
+        setWalkInPhone('');
         setQuery('');
         setShowWalkIn(false);
       }
@@ -647,14 +684,18 @@ export function CheckInScreen({
         await queueWalkIn({
           name: walkInName.trim(),
           studentNumber: normalizedId || undefined,
-          foodPreference: walkInFood.trim() || undefined,
-          gender: walkInGender.trim() || undefined,
+          foodPreference: showWalkInFood ? walkInFood.trim() || undefined : undefined,
+          gender: showWalkInGender ? walkInGender.trim() || undefined : undefined,
+          email: trimmedEmail || undefined,
+          phone: trimmedPhone || undefined,
         });
         setToast({ message: `Offline — queued walk-in: ${walkInName.trim()}` });
         setWalkInName('');
         setWalkInStudentNumber('');
         setWalkInFood('');
         setWalkInGender('');
+        setWalkInEmail('');
+        setWalkInPhone('');
         setQuery('');
         setShowWalkIn(false);
       } else {
@@ -889,37 +930,70 @@ export function CheckInScreen({
                 />
               </div>
 
-              <div className="field" style={{ marginBottom: 0 }}>
-                <label htmlFor="walkin-id">Student number (optional)</label>
-                <input
-                  id="walkin-id"
-                  type="text"
-                  value={walkInStudentNumber}
-                  onChange={(e) => setWalkInStudentNumber(e.target.value)}
-                  placeholder="Generated if left blank"
-                />
-              </div>
+              {showWalkInStudentId && (
+                <div className="field" style={{ marginBottom: 0 }}>
+                  <label htmlFor="walkin-id">Student number (optional)</label>
+                  <input
+                    id="walkin-id"
+                    type="text"
+                    value={walkInStudentNumber}
+                    onChange={(e) => setWalkInStudentNumber(e.target.value)}
+                    placeholder="Generated if left blank"
+                  />
+                </div>
+              )}
 
-              <div className="field" style={{ marginBottom: 0 }}>
-                <label htmlFor="walkin-food">Food preference (optional)</label>
-                <input
-                  id="walkin-food"
-                  type="text"
-                  value={walkInFood}
-                  onChange={(e) => setWalkInFood(e.target.value)}
-                  placeholder="Vegetarian, Non-vegetarian, Vegan"
-                />
-              </div>
+              {showWalkInEmail && (
+                <div className="field" style={{ marginBottom: 0 }}>
+                  <label htmlFor="walkin-email">Email (optional)</label>
+                  <input
+                    id="walkin-email"
+                    type="email"
+                    value={walkInEmail}
+                    onChange={(e) => setWalkInEmail(e.target.value)}
+                    placeholder="student@uni.edu"
+                  />
+                </div>
+              )}
 
-              <div className="field" style={{ marginBottom: 0 }}>
-                <label htmlFor="walkin-gender">Gender (optional)</label>
-                <input
-                  id="walkin-gender"
-                  type="text"
-                  value={walkInGender}
-                  onChange={(e) => setWalkInGender(e.target.value)}
-                />
-              </div>
+              {showWalkInPhone && (
+                <div className="field" style={{ marginBottom: 0 }}>
+                  <label htmlFor="walkin-phone">Phone number (optional)</label>
+                  <input
+                    id="walkin-phone"
+                    type="text"
+                    inputMode="tel"
+                    value={walkInPhone}
+                    onChange={(e) => setWalkInPhone(e.target.value)}
+                    placeholder="+94 77 123 4567"
+                  />
+                </div>
+              )}
+
+              {showWalkInFood && (
+                <div className="field" style={{ marginBottom: 0 }}>
+                  <label htmlFor="walkin-food">Food preference (optional)</label>
+                  <input
+                    id="walkin-food"
+                    type="text"
+                    value={walkInFood}
+                    onChange={(e) => setWalkInFood(e.target.value)}
+                    placeholder="Vegetarian, Non-vegetarian, Vegan"
+                  />
+                </div>
+              )}
+
+              {showWalkInGender && (
+                <div className="field" style={{ marginBottom: 0 }}>
+                  <label htmlFor="walkin-gender">Gender (optional)</label>
+                  <input
+                    id="walkin-gender"
+                    type="text"
+                    value={walkInGender}
+                    onChange={(e) => setWalkInGender(e.target.value)}
+                  />
+                </div>
+              )}
 
               <div className="row">
                 <button

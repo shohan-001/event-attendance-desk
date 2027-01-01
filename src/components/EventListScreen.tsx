@@ -134,6 +134,7 @@ export function EventListScreen({
         date: item.date,
         archived: Boolean(item.archived),
         checkpoints: item.checkpoints,
+        walkInFields: item.walkInFields,
         originalHeaders: item.originalHeaders,
         createdAt: item.createdAt,
         updatedAt: item.updatedAt,
@@ -455,7 +456,7 @@ export function EventListScreen({
           <div className="row-between">
             <div>
               <h3 style={{ marginBottom: '2px' }}>Install on your phone</h3>
-              <p>Add Attendance Desk to your home screen for full-screen check-ins.</p>
+              <p>Add DeskPass to your home screen for full-screen check-ins.</p>
             </div>
             <button
               type="button"

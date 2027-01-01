@@ -30,6 +30,8 @@ import { request as checkInRequest } from '../../amplify/data/resolvers/checkInA
 import { request as addWalkInRequest } from '../../amplify/data/resolvers/addWalkIn.js';
 // @ts-expect-error Plain JS AppSync resolver
 import { request as markCheckpointRequest } from '../../amplify/data/resolvers/markCheckpoint.js';
+// @ts-expect-error Plain JS AppSync resolver
+import { request as saveWalkInContactRequest } from '../../amplify/data/resolvers/saveWalkInContact.js';
 
 describe('AppSync resolver identity integrity (forged name prevention)', () => {
   it('schema does not accept volunteerName on checkInAttendee or addWalkIn', () => {
@@ -161,5 +163,27 @@ describe('AppSync resolver identity integrity (forged name prevention)', () => {
         },
       })
     ).toThrow('Unauthorized');
+  });
+
+  it('saveWalkInContact writes admin-only contact once with org stamping and attribute_not_exists', () => {
+    const req = saveWalkInContactRequest({
+      args: {
+        eventId: 'ev-club-a',
+        studentNumber: ' walkin-1234 ',
+        email: ' walkin@uni.edu ',
+        phone: ' +94771234567 ',
+      },
+      identity: {
+        username: 'uuid-org-a',
+        groups: ['org_cluba_volunteer'],
+        claims: { name: 'Club A Vol' },
+      },
+    });
+    expect(req.key).toEqual({ eventId: 'ev-club-a', studentNumber: 'WALKIN-1234' });
+    expect(req.attributeValues.email).toBe('walkin@uni.edu');
+    expect(req.attributeValues.phone).toBe('+94771234567');
+    expect(req.attributeValues.orgId).toBe('cluba');
+    expect(req.attributeValues.adminGroup).toBe('org_cluba_admin');
+    expect(req.condition.expression).toContain('attribute_not_exists(#eventId)');
   });
 });

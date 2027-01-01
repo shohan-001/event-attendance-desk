@@ -35,6 +35,7 @@ const schema = a.schema({
       date: a.date().required(),
       archived: a.boolean().default(false),
       checkpoints: a.string().array(),
+      walkInFields: a.string().array(),
       originalHeaders: a.string().array(),
       attendees: a.hasMany('Attendee', 'eventId'),
     })
@@ -179,6 +180,28 @@ const schema = a.schema({
       a.handler.custom({
         dataSource: a.ref('Attendee'),
         entry: './resolvers/addWalkIn.js',
+      })
+    ),
+
+  /**
+   * Write-only contact capture for newly created walk-ins.
+   * Allows volunteers to submit email/phone without granting read or overwrite
+   * access to the admin-only AttendeeContact table.
+   */
+  saveWalkInContact: a
+    .mutation()
+    .arguments({
+      eventId: a.id().required(),
+      studentNumber: a.string().required(),
+      email: a.string(),
+      phone: a.string(),
+    })
+    .returns(a.boolean())
+    .authorization((allow) => [allow.authenticated()])
+    .handler(
+      a.handler.custom({
+        dataSource: a.ref('AttendeeContact'),
+        entry: './resolvers/saveWalkInContact.js',
       })
     ),
 

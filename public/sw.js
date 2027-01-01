@@ -1,5 +1,5 @@
-const CACHE_NAME = 'attendance-desk-shell-v1';
-const SHELL_ASSETS = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg'];
+const CACHE_NAME = 'deskpass-shell-v2';
+const SHELL_ASSETS = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg', '/deskpass-logo.jpg'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

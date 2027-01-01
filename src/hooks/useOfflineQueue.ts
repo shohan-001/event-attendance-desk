@@ -121,6 +121,8 @@ export function useOfflineQueue({
       studentNumber?: string;
       foodPreference?: string;
       gender?: string;
+      email?: string;
+      phone?: string;
     }) => {
       const result = await enqueueOfflineAction({
         id: createOfflineActionId(),
@@ -130,6 +132,8 @@ export function useOfflineQueue({
         studentNumber: payload.studentNumber,
         foodPreference: payload.foodPreference,
         gender: payload.gender,
+        email: payload.email,
+        phone: payload.phone,
         queuedAt: new Date().toISOString(),
       });
       setQueuedActions(result.queue);
@@ -226,6 +230,21 @@ export function useOfflineQueue({
               const next = await removeQueuedAction(action.id, eventId);
               setQueuedActions(next);
             } else if (res.data) {
+              if (action.email || action.phone) {
+                try {
+                  await client.mutations.saveWalkInContact(
+                    {
+                      eventId: res.data.eventId,
+                      studentNumber: res.data.studentNumber,
+                      email: action.email,
+                      phone: action.phone,
+                    },
+                    { authMode: 'userPool' }
+                  );
+                } catch {
+                  // Non-fatal: attendee row was already saved
+                }
+              }
               onServerRecord(toAttendeeRecord(res.data));
               syncedCount += 1;
               const next = await removeQueuedAction(action.id, eventId);

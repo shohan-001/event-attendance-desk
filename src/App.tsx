@@ -17,10 +17,12 @@ import { CheckInScreen } from './components/CheckInScreen';
 import { SummaryScreen } from './components/SummaryScreen';
 import { HelpDialog } from './components/HelpDialog';
 import { InviteDialog, type InviteCredential } from './components/InviteDialog';
-import type {
-  ActiveDrilldownFilter,
-  EventRecord,
-  UserProfile,
+import {
+  DEFAULT_WALKIN_FIELDS,
+  type ActiveDrilldownFilter,
+  type EventRecord,
+  type UserProfile,
+  type WalkInFieldKey,
 } from './types/models';
 
 const AdminScreen = lazy(() =>
@@ -254,6 +256,11 @@ function EventWorkspace({
     (c): c is string => Boolean(c && c.trim())
   );
 
+  const activeWalkInFields: WalkInFieldKey[] =
+    event.walkInFields != null
+      ? (event.walkInFields.filter(Boolean) as WalkInFieldKey[])
+      : DEFAULT_WALKIN_FIELDS;
+
   const {
     checkpointMarks,
     applyCheckpointMark,
@@ -395,6 +402,7 @@ function EventWorkspace({
             connectionStatus={connectionStatus}
             checkpoints={customCheckpoints}
             checkpointMarks={checkpointMarks}
+            walkInFields={activeWalkInFields}
             drilldownFilter={drilldownFilter}
             onClearDrilldown={() => setDrilldownFilter(null)}
             onServerRecord={applyServerRecord}
@@ -608,9 +616,9 @@ export function App() {
           <header className="topbar">
             <div className="topbar-left">
               <span className="brand-mark" aria-hidden="true">
-                <span className="brand-mark-dot" />
+                <img src="/icon.svg" alt="" width="24" height="24" />
               </span>
-              <h1 className="topbar-brand-name">Attendance Desk</h1>
+              <h1 className="topbar-brand-name">DeskPass</h1>
             </div>
             <div className="topbar-actions">
               {profile.isSuperAdmin && (
