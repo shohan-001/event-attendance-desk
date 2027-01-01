@@ -23,6 +23,8 @@ vi.mock('@aws-appsync/utils', () => ({
 import { request as checkInRequest } from '../../amplify/data/resolvers/checkInAttendee.js';
 // @ts-expect-error Plain JS AppSync resolver
 import { request as addWalkInRequest } from '../../amplify/data/resolvers/addWalkIn.js';
+// @ts-expect-error Plain JS AppSync resolver
+import { request as markCheckpointRequest } from '../../amplify/data/resolvers/markCheckpoint.js';
 
 describe('AppSync resolver identity integrity (forged name prevention)', () => {
   it('schema does not accept volunteerName on checkInAttendee or addWalkIn', () => {
@@ -98,5 +100,32 @@ describe('AppSync resolver identity integrity (forged name prevention)', () => {
     expect(ddbReq.attributeValues.createdAt).toBe('2026-12-12T10:00:00.000Z');
     expect(ddbReq.attributeValues.updatedAt).toBe('2026-12-12T10:00:00.000Z');
     expect(ddbReq.attributeValues.__typename).toBe('Attendee');
+  });
+
+  it('markCheckpoint ignores forged names, normalizes studentNumber, and uses conditional PutItem', () => {
+    const ddbReq = markCheckpointRequest({
+      args: {
+        eventId: 'ev-1',
+        checkpoint: ' Lunch ',
+        studentNumber: ' cs2024001 ',
+        markedBy: 'Forged Name',
+      },
+      identity: {
+        username: 'uuid-9999',
+        claims: {
+          name: 'Dinithi Perera',
+          email: 'dinithi@example.invalid',
+        },
+      },
+    });
+
+    expect(ddbReq.key).toEqual({
+      eventId: 'ev-1',
+      markKey: 'Lunch#CS2024001',
+    });
+    expect(ddbReq.attributeValues.markedBy).toBe('Dinithi Perera');
+    expect(ddbReq.attributeValues.marked).toBe(true);
+    expect(ddbReq.attributeValues.__typename).toBe('CheckpointMark');
+    expect(ddbReq.condition.expression).toContain('attribute_not_exists(#eventId)');
   });
 });

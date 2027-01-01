@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+} from 'react';
 import { getDataClient } from '../lib/amplify';
 import type { EventRecord, UserProfile } from '../types/models';
 
@@ -73,6 +80,7 @@ export function EventListScreen({
   const [error, setError] = useState<string | null>(null);
 
   const [showCreate, setShowCreate] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
   const [newName, setNewName] = useState('');
   const [newDate, setNewDate] = useState(getTodayIso);
   const [creating, setCreating] = useState(false);
@@ -93,6 +101,8 @@ export function EventListScreen({
         id: item.id,
         name: item.name,
         date: item.date,
+        archived: Boolean(item.archived),
+        checkpoints: item.checkpoints,
         originalHeaders: item.originalHeaders,
         createdAt: item.createdAt,
         updatedAt: item.updatedAt,
@@ -112,15 +122,16 @@ export function EventListScreen({
       const sorted = sortEventsTodayFirst(withCounts, today);
       setEvents(sorted);
 
-      // A volunteer with only one active event goes straight into it
+      // A volunteer with only one active (non-archived) event goes straight into it
       if (autoEnterSingleActive && !profile.isAdmin && !autoEnteredRef.current) {
-        const activeEvents = sorted.filter((ev) => ev.date >= today);
+        const nonArchived = sorted.filter((ev) => !ev.archived);
+        const activeEvents = nonArchived.filter((ev) => ev.date >= today);
         if (activeEvents.length === 1) {
           autoEnteredRef.current = true;
           onSelectEvent(activeEvents[0]);
-        } else if (activeEvents.length === 0 && sorted.length === 1) {
+        } else if (activeEvents.length === 0 && nonArchived.length === 1) {
           autoEnteredRef.current = true;
-          onSelectEvent(sorted[0]);
+          onSelectEvent(nonArchived[0]);
         }
       }
     } catch (err) {
@@ -165,6 +176,9 @@ export function EventListScreen({
       setCreating(false);
     }
   }
+
+  const activeEvents = events.filter((ev) => !ev.archived);
+  const archivedEvents = events.filter((ev) => Boolean(ev.archived));
 
   return (
     <div className="stack">
@@ -245,7 +259,7 @@ export function EventListScreen({
         <div className="empty-state">
           <p className="empty-state-title">Loading events...</p>
         </div>
-      ) : events.length === 0 ? (
+      ) : activeEvents.length === 0 && archivedEvents.length === 0 ? (
         <div className="empty-state">
           <p className="empty-state-title">No events yet</p>
           <p className="empty-state-body">
@@ -268,45 +282,116 @@ export function EventListScreen({
           )}
         </div>
       ) : (
-        <ul className="list">
-          {events.map((ev) => {
-            const isToday = ev.date === today;
-            const pct =
-              ev.totalCount > 0
-                ? Math.round((ev.presentCount / ev.totalCount) * 100)
-                : 0;
-            return (
-              <li key={ev.id} className="list-item">
+        <div className="stack">
+          {activeEvents.length === 0 ? (
+            <div className="empty-state">
+              <p className="empty-state-title">No active events</p>
+              <p className="empty-state-body">
+                {profile.isAdmin
+                  ? 'Create a new event above, or view archived events below.'
+                  : 'All events are currently archived.'}
+              </p>
+            </div>
+          ) : (
+            <ul className="list">
+              {activeEvents.map((ev) => {
+                const isToday = ev.date === today;
+                const ratio =
+                  ev.totalCount > 0 ? ev.presentCount / ev.totalCount : 0;
+                return (
+                  <li key={ev.id} className="list-item">
+                    <button
+                      type="button"
+                      className="event-card-btn"
+                      onClick={() => onSelectEvent(ev)}
+                    >
+                      <div className="event-card-top">
+                        <span className="event-card-name">{ev.name}</span>
+                        {isToday && (
+                          <span className="event-card-today">Today</span>
+                        )}
+                      </div>
+                      <div className="event-card-meta">
+                        <span>{ev.date}</span>
+                        <span className="event-card-count">
+                          {ev.presentCount} / {ev.totalCount} present
+                        </span>
+                      </div>
+                      <div
+                        className="progress-track"
+                        style={{ marginBottom: 0 }}
+                        aria-hidden="true"
+                      >
+                        <div
+                          className="progress-fill"
+                          style={{ '--progress': ratio } as CSSProperties}
+                        />
+                      </div>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          {archivedEvents.length > 0 && (
+            <div className="stack" style={{ marginTop: '8px' }}>
+              <div className="row-between">
+                <span className="muted">
+                  Archived events ({archivedEvents.length})
+                </span>
                 <button
                   type="button"
-                  className="event-card-btn"
-                  onClick={() => onSelectEvent(ev)}
+                  className="btn-quiet"
+                  style={{ minHeight: '36px', padding: '0 12px' }}
+                  onClick={() => setShowArchived((v) => !v)}
+                  aria-expanded={showArchived}
                 >
-                  <div className="event-card-top">
-                    <span className="event-card-name">{ev.name}</span>
-                    {isToday && <span className="event-card-today">Today</span>}
-                  </div>
-                  <div className="event-card-meta">
-                    <span>{ev.date}</span>
-                    <span className="event-card-count">
-                      {ev.presentCount} / {ev.totalCount} present
-                    </span>
-                  </div>
-                  <div
-                    className="progress-track"
-                    style={{ marginBottom: 0 }}
-                    aria-hidden="true"
-                  >
-                    <div
-                      className="progress-fill"
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
+                  {showArchived ? 'Hide archived' : 'Show archived'}
                 </button>
-              </li>
-            );
-          })}
-        </ul>
+              </div>
+
+              {showArchived && (
+                <ul className="list">
+                  {archivedEvents.map((ev) => {
+                    const ratio =
+                      ev.totalCount > 0 ? ev.presentCount / ev.totalCount : 0;
+                    return (
+                      <li key={ev.id} className="list-item">
+                        <button
+                          type="button"
+                          className="event-card-btn is-archived"
+                          onClick={() => onSelectEvent(ev)}
+                        >
+                          <div className="event-card-top">
+                            <span className="event-card-name">{ev.name}</span>
+                            <span className="attendee-tag">Archived</span>
+                          </div>
+                          <div className="event-card-meta">
+                            <span>{ev.date}</span>
+                            <span className="event-card-count">
+                              {ev.presentCount} / {ev.totalCount} present
+                            </span>
+                          </div>
+                          <div
+                            className="progress-track"
+                            style={{ marginBottom: 0 }}
+                            aria-hidden="true"
+                          >
+                            <div
+                              className="progress-fill"
+                              style={{ '--progress': ratio } as CSSProperties}
+                            />
+                          </div>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          )}
+        </div>
       )}
 
       {onOpenInstallHelp && (

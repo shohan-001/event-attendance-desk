@@ -24,9 +24,12 @@ import {
   type ParsedWorkbook,
 } from '../lib/spreadsheet';
 import { ConfirmDialog } from './ConfirmDialog';
+import { AdminAttendeesPanel } from './AdminAttendeesPanel';
+import { AdminCheckpointsPanel } from './AdminCheckpointsPanel';
 import type {
   AttendeeContactRecord,
   AttendeeRecord,
+  CheckpointMarkRecord,
   EventRecord,
   UserProfile,
 } from '../types/models';
@@ -43,7 +46,13 @@ interface AdminScreenProps {
   onOpenInvite: (credential?: InviteCredential) => void;
 }
 
-type AdminSection = 'import' | 'export' | 'volunteers' | 'danger';
+type AdminSection =
+  | 'import'
+  | 'attendees'
+  | 'checkpoints'
+  | 'export'
+  | 'volunteers'
+  | 'danger';
 type ImportStep = 1 | 2 | 3 | 4;
 
 interface VolunteerAccount {
@@ -104,8 +113,9 @@ export function AdminScreen({
   const [importing, setImporting] = useState(false);
   const [importProgress, setImportProgress] = useState<string | null>(null);
 
-  // Export & Danger state
+  // Export, Archive & Danger state
   const [exporting, setExporting] = useState(false);
+  const [archiving, setArchiving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirmDeleteMode, setConfirmDeleteMode] = useState<
     null | 'attendees' | 'event'
@@ -648,6 +658,33 @@ export function AdminScreen({
         nextToken = res.nextToken;
       } while (nextToken);
 
+      // Also clean up any CheckpointMark rows for this event
+      try {
+        let cpToken: string | null | undefined = undefined;
+        do {
+          const cpRes = (await client.models.CheckpointMark.list({
+            eventId: event.id,
+            limit: 500,
+            nextToken: cpToken ?? undefined,
+            authMode: 'userPool',
+          })) as {
+            data?: CheckpointMarkRecord[];
+            nextToken?: string | null;
+          };
+          for (const m of cpRes.data ?? []) {
+            if (m) {
+              await client.models.CheckpointMark.delete(
+                { eventId: m.eventId, markKey: m.markKey },
+                { authMode: 'userPool' }
+              );
+            }
+          }
+          cpToken = cpRes.nextToken;
+        } while (cpToken);
+      } catch {
+        // Non-fatal if no checkpoint marks exist
+      }
+
       if (mode === 'event') {
         await client.models.Event.delete(
           { id: event.id },
@@ -686,6 +723,28 @@ export function AdminScreen({
           }}
         >
           Import
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={section === 'attendees'}
+          onClick={() => {
+            setStatus(null);
+            setSection('attendees');
+          }}
+        >
+          Attendees ({attendees.length})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={section === 'checkpoints'}
+          onClick={() => {
+            setStatus(null);
+            setSection('checkpoints');
+          }}
+        >
+          Checkpoints
         </button>
         <button
           type="button"
@@ -1048,6 +1107,24 @@ export function AdminScreen({
         </section>
       )}
 
+      {section === 'attendees' && (
+        <AdminAttendeesPanel
+          eventId={event.id}
+          attendees={attendees}
+          onRefetch={onRefetch}
+          onGoToImport={() => setSection('import')}
+          onStatus={setStatus}
+        />
+      )}
+
+      {section === 'checkpoints' && (
+        <AdminCheckpointsPanel
+          event={event}
+          onEventUpdated={onEventUpdated}
+          onStatus={setStatus}
+        />
+      )}
+
       {section === 'export' && (
         <section className="section">
           <h2>Export attendance</h2>
@@ -1291,32 +1368,88 @@ export function AdminScreen({
       )}
 
       {section === 'danger' && (
-        <section className="section">
-          <h2>Danger zone</h2>
-          <p className="muted" style={{ marginTop: 0 }}>
-            Permanent actions. Export a backup first. Deleting attendees or an
-            event removes both attendee rows and admin-only contact records.
-          </p>
+        <div className="stack">
+          <section className="section" style={{ marginBottom: 0 }}>
+            <h2>{event.archived ? 'Restore archived event' : 'Archive event'}</h2>
+            <p className="muted" style={{ marginTop: 0 }}>
+              {event.archived
+                ? 'This event is hidden from the active Events list. Restoring moves it back to active events.'
+                : 'Archiving hides a past event from the active Events list while keeping all attendance and contact records intact.'}
+            </p>
+            <div className="row">
+              <button
+                type="button"
+                className="btn-quiet"
+                disabled={archiving}
+                onClick={async () => {
+                  setArchiving(true);
+                  setStatus(null);
+                  try {
+                    const nextArchived = !event.archived;
+                    const client = getDataClient();
+                    const res = await client.models.Event.update(
+                      { id: event.id, archived: nextArchived },
+                      { authMode: 'userPool' }
+                    );
+                    if (res.errors && res.errors.length > 0) {
+                      throw new Error(res.errors[0].message);
+                    }
+                    onEventUpdated({ ...event, archived: nextArchived });
+                    setStatus({
+                      type: 'ok',
+                      text: nextArchived
+                        ? `Archived "${event.name}".`
+                        : `Restored "${event.name}" to active events.`,
+                    });
+                  } catch (err) {
+                    setStatus({
+                      type: 'error',
+                      text:
+                        err instanceof Error
+                          ? err.message
+                          : 'Could not update archive status.',
+                    });
+                  } finally {
+                    setArchiving(false);
+                  }
+                }}
+              >
+                {archiving
+                  ? 'Saving...'
+                  : event.archived
+                    ? 'Restore event'
+                    : 'Archive event'}
+              </button>
+            </div>
+          </section>
 
-          <div className="row">
-            <button
-              type="button"
-              className="btn-danger-outline"
-              disabled={deleting || attendees.length === 0}
-              onClick={() => setConfirmDeleteMode('attendees')}
-            >
-              Delete all attendees ({attendees.length})
-            </button>
-            <button
-              type="button"
-              className="btn-danger"
-              disabled={deleting}
-              onClick={() => setConfirmDeleteMode('event')}
-            >
-              Delete event and all data
-            </button>
-          </div>
-        </section>
+          <section className="section">
+            <h2>Danger zone</h2>
+            <p className="muted" style={{ marginTop: 0 }}>
+              Permanent actions. Export a backup first. Deleting attendees or an
+              event removes both attendee rows and admin-only contact records.
+            </p>
+
+            <div className="row">
+              <button
+                type="button"
+                className="btn-danger-outline"
+                disabled={deleting || attendees.length === 0}
+                onClick={() => setConfirmDeleteMode('attendees')}
+              >
+                Delete all attendees ({attendees.length})
+              </button>
+              <button
+                type="button"
+                className="btn-danger"
+                disabled={deleting}
+                onClick={() => setConfirmDeleteMode('event')}
+              >
+                Delete event and all data
+              </button>
+            </div>
+          </section>
+        </div>
       )}
 
       {confirmDeleteMode && (

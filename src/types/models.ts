@@ -13,9 +13,21 @@ export interface EventRecord {
   id: string;
   name: string;
   date: string;
+  archived?: boolean | null;
+  checkpoints?: (string | null)[] | null;
   originalHeaders?: (string | null)[] | null;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface CheckpointMarkRecord {
+  eventId: string;
+  markKey: string;
+  checkpoint: string;
+  studentNumber: string;
+  marked: boolean;
+  markedAt?: string | null;
+  markedBy?: string | null;
 }
 
 export interface AttendeeRecord {
