@@ -1,11 +1,11 @@
 {
-  "name": "Event Attendance Desk",
-  "short_name": "Attendance",
-  "description": "Multi-volunteer event check-in tool",
+  "name": "DeskPass",
+  "short_name": "DeskPass",
+  "description": "Live multi-volunteer event check-in desk",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#0f4c81",
+  "background_color": "#0b0d14",
+  "theme_color": "#07080d",
   "icons": [
     {
       "src": "/icon.svg",

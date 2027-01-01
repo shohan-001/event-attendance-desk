@@ -1,5 +1,6 @@
 import { type ClientSchema, a, defineData } from '@aws-amplify/backend';
 import { manageVolunteers } from '../functions/manage-volunteers/resource';
+import { broadcastEmail } from '../functions/broadcast-email/resource';
 
 const schema = a.schema({
   /**
@@ -304,6 +305,27 @@ const schema = a.schema({
     .returns(a.ref('ResetVolunteerPasswordResult'))
     .authorization((allow) => [allow.authenticated()])
     .handler(a.handler.function(manageVolunteers)),
+
+  BroadcastEmailResult: a.customType({
+    sentCount: a.integer().required(),
+    failedCount: a.integer().required(),
+    totalRecipients: a.integer().required(),
+    message: a.string().required(),
+  }),
+
+  broadcastEmail: a
+    .mutation()
+    .arguments({
+      subject: a.string().required(),
+      heading: a.string(),
+      body: a.string().required(),
+      ctaLabel: a.string(),
+      ctaUrl: a.string(),
+      testOnly: a.boolean(),
+    })
+    .returns(a.ref('BroadcastEmailResult'))
+    .authorization((allow) => [allow.groups(['SuperAdmin', 'Admin'])])
+    .handler(a.handler.function(broadcastEmail)),
 });
 
 export type Schema = ClientSchema<typeof schema>;

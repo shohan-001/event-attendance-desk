@@ -1,4 +1,29 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" width="192" height="192">
-  <rect width="192" height="192" fill="#0f4c81"/>
-  <path d="M52 100 L82 130 L142 66" fill="none" stroke="#ffffff" stroke-width="18" stroke-linecap="square" stroke-linejoin="miter"/>
+  <rect width="192" height="192" rx="36" fill="#0b0d14"/>
+  <rect x="6" y="6" width="180" height="180" rx="30" fill="none" stroke="rgba(238,240,245,0.14)" stroke-width="2"/>
+  <!-- Event pass silhouette with lanyard slot and side notches -->
+  <path
+    d="M64 36 H128 A12 12 0 0 1 140 48 V78 A14 14 0 0 0 140 106 V144 A12 12 0 0 1 128 156 H64 A12 12 0 0 1 52 144 V106 A14 14 0 0 0 52 78 V48 A12 12 0 0 1 64 36 Z"
+    fill="#eef0f5"
+  />
+  <!-- Lanyard slot -->
+  <rect x="80" y="49" width="32" height="8" rx="4" fill="#0b0d14"/>
+  <!-- Dark cutout halo behind checkmark -->
+  <path
+    d="M98 124 L118 144 L156 106"
+    fill="none"
+    stroke="#0b0d14"
+    stroke-width="24"
+    stroke-linecap="square"
+    stroke-linejoin="miter"
+  />
+  <!-- Emerald checkmark -->
+  <path
+    d="M100 124 L118 142 L154 106"
+    fill="none"
+    stroke="#4cc38a"
+    stroke-width="14"
+    stroke-linecap="square"
+    stroke-linejoin="miter"
+  />
 </svg>

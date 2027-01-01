@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { getDataClient } from '../lib/amplify';
+import { getDataClient, getIdToken } from '../lib/amplify';
 import { useAnimatedNumber } from '../hooks/useAnimatedNumber';
+import { ConfirmDialog } from './ConfirmDialog';
 import type { EventRecord, OrganizationRecord } from '../types/models';
 
 interface SuperAdminScreenProps {
   onBack: () => void;
 }
 
+type PlatformTab = 'orgs' | 'broadcast';
+
 export function SuperAdminScreen({ onBack }: SuperAdminScreenProps) {
+  const [tab, setTab] = useState<PlatformTab>('orgs');
   const [orgs, setOrgs] = useState<OrganizationRecord[]>([]);
   const [events, setEvents] = useState<EventRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -23,6 +27,15 @@ export function SuperAdminScreen({ onBack }: SuperAdminScreenProps) {
   const [editMaxEvents, setEditMaxEvents] = useState('3');
   const [editMaxAttendees, setEditMaxAttendees] = useState('500');
   const [editMaxVolunteers, setEditMaxVolunteers] = useState('10');
+
+  // Broadcast email composer state
+  const [bSubject, setBSubject] = useState('');
+  const [bHeading, setBHeading] = useState('');
+  const [bBody, setBBody] = useState('');
+  const [bCtaLabel, setBCtaLabel] = useState('Open DeskPass');
+  const [bCtaUrl, setBCtaUrl] = useState('https://events.isharaka.tech');
+  const [sendingBroadcast, setSendingBroadcast] = useState(false);
+  const [confirmBroadcast, setConfirmBroadcast] = useState(false);
 
   const loadPlatformData = useCallback(async () => {
     setLoading(true);
@@ -185,6 +198,49 @@ export function SuperAdminScreen({ onBack }: SuperAdminScreenProps) {
     }
   }
 
+  async function handleSendBroadcast(testOnly: boolean) {
+    if (!bSubject.trim() || !bBody.trim()) {
+      setNotice({
+        type: 'error',
+        text: 'Enter a subject and message body before sending.',
+      });
+      return;
+    }
+    setSendingBroadcast(true);
+    setNotice(null);
+    try {
+      const client = getDataClient();
+      const idToken = await getIdToken();
+      const res = await client.mutations.broadcastEmail(
+        {
+          subject: bSubject.trim(),
+          heading: bHeading.trim() || bSubject.trim(),
+          body: bBody.trim(),
+          ctaLabel: bCtaLabel.trim() || undefined,
+          ctaUrl: bCtaUrl.trim() || undefined,
+          testOnly,
+        },
+        { authMode: 'userPool', authToken: idToken }
+      );
+      if (res.errors && res.errors.length > 0) {
+        throw new Error(res.errors[0].message);
+      }
+      setConfirmBroadcast(false);
+      setNotice({
+        type: 'ok',
+        text: res.data?.message || 'Broadcast sent.',
+      });
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text:
+          err instanceof Error ? err.message : 'Could not send broadcast.',
+      });
+    } finally {
+      setSendingBroadcast(false);
+    }
+  }
+
   return (
     <div className="stack">
       <div className="row-between">
@@ -249,6 +305,125 @@ export function SuperAdminScreen({ onBack }: SuperAdminScreenProps) {
         </div>
       </div>
 
+      <div className="subtabs" role="tablist" aria-label="Platform sections">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'orgs'}
+          onClick={() => setTab('orgs')}
+        >
+          Organizations ({orgs.length})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'broadcast'}
+          onClick={() => setTab('broadcast')}
+        >
+          Broadcast email
+        </button>
+      </div>
+
+      {tab === 'broadcast' && (
+        <section className="section">
+          <h2>Broadcast update to organizers</h2>
+          <p className="muted" style={{ marginTop: 0 }}>
+            Sends a styled DeskPass product update email from{' '}
+            <code>noreply@mail.isharaka.tech</code> (via Resend) to all active
+            organization owners. Always send a test to yourself first.
+          </p>
+
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setConfirmBroadcast(true);
+            }}
+          >
+            <div className="field" style={{ marginBottom: 0 }}>
+              <label htmlFor="bc-subject">Email subject</label>
+              <input
+                id="bc-subject"
+                type="text"
+                required
+                placeholder="New in DeskPass: QR scanning & offline check-in"
+                value={bSubject}
+                onChange={(e) => setBSubject(e.target.value)}
+              />
+            </div>
+
+            <div className="field" style={{ marginBottom: 0 }}>
+              <label htmlFor="bc-heading">Email heading (optional)</label>
+              <input
+                id="bc-heading"
+                type="text"
+                placeholder="Defaults to subject"
+                value={bHeading}
+                onChange={(e) => setBHeading(e.target.value)}
+              />
+            </div>
+
+            <div className="field" style={{ marginBottom: 0 }}>
+              <label htmlFor="bc-body">Message</label>
+              <textarea
+                id="bc-body"
+                rows={6}
+                required
+                placeholder="Write your update here. Blank lines become separate paragraphs."
+                value={bBody}
+                onChange={(e) => setBBody(e.target.value)}
+              />
+            </div>
+
+            <div className="inline-edit-grid">
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label htmlFor="bc-cta-label">Button label (optional)</label>
+                <input
+                  id="bc-cta-label"
+                  type="text"
+                  value={bCtaLabel}
+                  onChange={(e) => setBCtaLabel(e.target.value)}
+                />
+              </div>
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label htmlFor="bc-cta-url">Button URL (optional)</label>
+                <input
+                  id="bc-cta-url"
+                  type="url"
+                  value={bCtaUrl}
+                  onChange={(e) => setBCtaUrl(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="row">
+              <button
+                type="button"
+                className="btn-quiet"
+                disabled={sendingBroadcast || !bSubject.trim() || !bBody.trim()}
+                onClick={() => void handleSendBroadcast(true)}
+              >
+                {sendingBroadcast ? 'Sending...' : 'Send test to myself'}
+              </button>
+              <button
+                type="submit"
+                className="btn-primary"
+                disabled={
+                  sendingBroadcast ||
+                  !bSubject.trim() ||
+                  !bBody.trim() ||
+                  stats.activeOrgs === 0
+                }
+              >
+                Send to {stats.activeOrgs} active organizer
+                {stats.activeOrgs === 1 ? '' : 's'}
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+
+      {tab === 'orgs' && (
       <section className="section">
         <h2>Organizations ({orgs.length})</h2>
         {loading ? (
@@ -393,6 +568,19 @@ export function SuperAdminScreen({ onBack }: SuperAdminScreenProps) {
           </div>
         )}
       </section>
+      )}
+
+      {confirmBroadcast && (
+        <ConfirmDialog
+          title={`Send broadcast to ${stats.activeOrgs} organizer${stats.activeOrgs === 1 ? '' : 's'}?`}
+          body={`Subject: "${bSubject.trim()}". This will email every active organization owner via noreply@mail.isharaka.tech.`}
+          confirmLabel="Send broadcast"
+          cancelLabel="Cancel"
+          busy={sendingBroadcast}
+          onConfirm={() => void handleSendBroadcast(false)}
+          onCancel={() => setConfirmBroadcast(false)}
+        />
+      )}
     </div>
   );
 }

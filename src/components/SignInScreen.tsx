@@ -2,15 +2,28 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   confirmResetPassword,
   confirmSignIn,
+  confirmSignUp,
+  resendSignUpCode,
   resetPassword,
   signIn,
+  signUp,
 } from 'aws-amplify/auth';
 
 interface SignInScreenProps {
   onSignedIn: () => Promise<void>;
 }
 
-type AuthMode = 'signin' | 'new_password' | 'forgot_request' | 'forgot_confirm';
+type AuthMode =
+  | 'signin'
+  | 'signup'
+  | 'confirm_signup'
+  | 'new_password'
+  | 'forgot_request'
+  | 'forgot_confirm';
+
+const TURNSTILE_SITE_KEY = (
+  import.meta.env.VITE_TURNSTILE_SITE_KEY as string | undefined
+)?.trim();
 
 function formatAuthError(err: unknown): string {
   const error = err as { name?: string; message?: string } | undefined;
@@ -101,7 +114,11 @@ export function SignInScreen({ onSignedIn }: SignInScreenProps) {
   const [newPassword, setNewPassword] = useState('');
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [displayName, setDisplayName] = useState('');
+  const [clubName, setClubName] = useState('');
   const [resetCode, setResetCode] = useState('');
+  const [verifyCode, setVerifyCode] = useState('');
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const turnstileRef = useRef<HTMLDivElement | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -144,6 +161,162 @@ export function SignInScreen({ onSignedIn }: SignInScreenProps) {
     setError(null);
     setInfo(null);
     setFieldErrors({});
+  }
+
+  // Load Cloudflare Turnstile widget on the Sign-up form when VITE_TURNSTILE_SITE_KEY is set
+  useEffect(() => {
+    if (mode !== 'signup' || !TURNSTILE_SITE_KEY) return;
+    setTurnstileToken('');
+
+    const w = window as unknown as {
+      turnstile?: {
+        render: (
+          el: HTMLElement,
+          opts: { sitekey: string; callback: (token: string) => void }
+        ) => string;
+        remove: (id: string) => void;
+      };
+    };
+
+    let widgetId: string | null = null;
+    const mount = () => {
+      if (!turnstileRef.current || !w.turnstile) return;
+      widgetId = w.turnstile.render(turnstileRef.current, {
+        sitekey: TURNSTILE_SITE_KEY,
+        callback: (token: string) => setTurnstileToken(token),
+      });
+    };
+
+    if (w.turnstile) {
+      mount();
+    } else {
+      const script = document.createElement('script');
+      script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+      script.async = true;
+      script.defer = true;
+      script.onload = mount;
+      document.head.appendChild(script);
+    }
+
+    return () => {
+      if (widgetId && w.turnstile) {
+        try {
+          w.turnstile.remove(widgetId);
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+    };
+  }, [mode]);
+
+  async function handleSignUp(e: FormEvent) {
+    e.preventDefault();
+    clearFeedback();
+
+    const errs: Record<string, string> = {};
+    if (!clubName.trim()) errs.clubName = 'Enter your club or organization name.';
+    if (!displayName.trim()) errs.displayName = 'Enter your full name.';
+    if (!email.trim() || !email.includes('@')) {
+      errs.email = 'Enter a valid email address.';
+    }
+    const rules = checkPasswordRules(password);
+    if (!rules.length || !rules.caseMix || !rules.number || !rules.symbol) {
+      errs.password = 'Meet all four password rules below.';
+    }
+    if (TURNSTILE_SITE_KEY && !turnstileToken) {
+      errs.turnstile = 'Complete the verification check above.';
+    }
+
+    if (Object.keys(errs).length > 0) {
+      setFieldErrors(errs);
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await signUp({
+        username: email.trim().toLowerCase(),
+        password,
+        options: {
+          userAttributes: {
+            email: email.trim().toLowerCase(),
+            name: displayName.trim(),
+          },
+          clientMetadata: turnstileToken ? { turnstileToken } : undefined,
+        },
+      });
+
+      if (res.isSignUpComplete) {
+        const signed = await signIn({
+          username: email.trim().toLowerCase(),
+          password,
+        });
+        if (signed.isSignedIn) {
+          await onSignedIn();
+          return;
+        }
+      }
+
+      setInfo(
+        `Verification code sent to ${email.trim().toLowerCase()}. Enter the 6-digit code from your inbox.`
+      );
+      setMode('confirm_signup');
+    } catch (err) {
+      setError(formatAuthError(err));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleConfirmSignUp(e: FormEvent) {
+    e.preventDefault();
+    clearFeedback();
+
+    if (!verifyCode.trim()) {
+      setFieldErrors({ verifyCode: 'Enter the 6-digit code from your email.' });
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await confirmSignUp({
+        username: email.trim().toLowerCase(),
+        confirmationCode: verifyCode.trim(),
+        options: {
+          clientMetadata: {
+            clubName: clubName.trim(),
+          },
+        },
+      });
+
+      const signed = await signIn({
+        username: email.trim().toLowerCase(),
+        password,
+      });
+      if (signed.isSignedIn) {
+        await onSignedIn();
+      } else {
+        setMode('signin');
+        setInfo('Email verified! Sign in with your email and password.');
+      }
+    } catch (err) {
+      setError(formatAuthError(err));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleResendCode() {
+    clearFeedback();
+    setSubmitting(true);
+    try {
+      await resendSignUpCode({ username: email.trim().toLowerCase() });
+      setInfo(`New verification code sent to ${email.trim().toLowerCase()}.`);
+    } catch (err) {
+      setError(formatAuthError(err));
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   async function handleSignIn(e: FormEvent) {
@@ -283,9 +456,14 @@ export function SignInScreen({ onSignedIn }: SignInScreenProps) {
     <div className="auth-page">
       <main className="auth-card">
         <div className="auth-header">
-          <h1>Attendance Desk</h1>
+          <div className="auth-brand-row">
+            <img src="/icon.svg" alt="" width="32" height="32" className="auth-brand-logo" />
+            <h1>DeskPass</h1>
+          </div>
           <p className="auth-subtitle">
-            {mode === 'signin' && 'Volunteer sign-in'}
+            {mode === 'signin' && 'Sign in to your check-in desk'}
+            {mode === 'signup' && 'Create a free club workspace'}
+            {mode === 'confirm_signup' && 'Verify your email'}
             {mode === 'new_password' && 'Set your own password'}
             {mode === 'forgot_request' && 'Reset your password'}
             {mode === 'forgot_confirm' && 'Enter reset code'}
@@ -561,7 +739,208 @@ export function SignInScreen({ onSignedIn }: SignInScreenProps) {
           </form>
         )}
 
-        <p className="auth-footer">Need an account? Ask your event admin.</p>
+        {mode === 'signup' && (
+          <form onSubmit={handleSignUp} noValidate>
+            <div className="field">
+              <label htmlFor="signup-club">Club or organization name</label>
+              <input
+                id="signup-club"
+                type="text"
+                placeholder="e.g. Robotics Society"
+                aria-invalid={Boolean(fieldErrors.clubName)}
+                value={clubName}
+                onChange={(e) => {
+                  setClubName(e.target.value);
+                  if (fieldErrors.clubName) {
+                    setFieldErrors((p) => ({ ...p, clubName: '' }));
+                  }
+                }}
+              />
+              {fieldErrors.clubName && (
+                <p className="field-error">{fieldErrors.clubName}</p>
+              )}
+            </div>
+
+            <div className="field">
+              <label htmlFor="signup-name">Your full name</label>
+              <input
+                id="signup-name"
+                type="text"
+                autoComplete="name"
+                aria-invalid={Boolean(fieldErrors.displayName)}
+                value={displayName}
+                onChange={(e) => {
+                  setDisplayName(e.target.value);
+                  if (fieldErrors.displayName) {
+                    setFieldErrors((p) => ({ ...p, displayName: '' }));
+                  }
+                }}
+              />
+              {fieldErrors.displayName && (
+                <p className="field-error">{fieldErrors.displayName}</p>
+              )}
+            </div>
+
+            <div className="field">
+              <label htmlFor="signup-email">Email</label>
+              <input
+                id="signup-email"
+                type="email"
+                autoComplete="email"
+                aria-invalid={Boolean(fieldErrors.email)}
+                value={email}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  if (fieldErrors.email) {
+                    setFieldErrors((p) => ({ ...p, email: '' }));
+                  }
+                }}
+              />
+              {fieldErrors.email && (
+                <p className="field-error">{fieldErrors.email}</p>
+              )}
+            </div>
+
+            <div className="field">
+              <label htmlFor="signup-password">Password</label>
+              <div className="password-wrap">
+                <input
+                  id="signup-password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  aria-invalid={Boolean(fieldErrors.password)}
+                  value={password}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (fieldErrors.password) {
+                      setFieldErrors((p) => ({ ...p, password: '' }));
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="password-toggle"
+                  aria-pressed={showPassword}
+                  onClick={() => setShowPassword((v) => !v)}
+                >
+                  {showPassword ? 'Hide' : 'Show'}
+                </button>
+              </div>
+              {fieldErrors.password && (
+                <p className="field-error">{fieldErrors.password}</p>
+              )}
+            </div>
+
+            <PasswordRulesList password={password} />
+
+            {TURNSTILE_SITE_KEY && (
+              <div className="field">
+                <div ref={turnstileRef} />
+                {fieldErrors.turnstile && (
+                  <p className="field-error">{fieldErrors.turnstile}</p>
+                )}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              className="btn-primary"
+              style={{ width: '100%' }}
+              disabled={submitting}
+            >
+              {submitting ? 'Creating workspace...' : 'Create free workspace'}
+            </button>
+          </form>
+        )}
+
+        {mode === 'confirm_signup' && (
+          <form onSubmit={handleConfirmSignUp} noValidate>
+            <div className="field">
+              <label htmlFor="verify-code">6-digit verification code</label>
+              <input
+                id="verify-code"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                aria-invalid={Boolean(fieldErrors.verifyCode)}
+                value={verifyCode}
+                onChange={(e) => {
+                  setVerifyCode(e.target.value);
+                  if (fieldErrors.verifyCode) {
+                    setFieldErrors((p) => ({ ...p, verifyCode: '' }));
+                  }
+                }}
+              />
+              {fieldErrors.verifyCode && (
+                <p className="field-error">{fieldErrors.verifyCode}</p>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              className="btn-primary"
+              style={{ width: '100%' }}
+              disabled={submitting}
+            >
+              {submitting ? 'Verifying...' : 'Verify and open workspace'}
+            </button>
+
+            <div className="row-between" style={{ marginTop: '12px' }}>
+              <button
+                type="button"
+                className="btn-link"
+                disabled={submitting}
+                onClick={() => void handleResendCode()}
+              >
+                Resend code
+              </button>
+              <button
+                type="button"
+                className="btn-link"
+                onClick={() => {
+                  clearFeedback();
+                  setMode('signin');
+                }}
+              >
+                Back to sign in
+              </button>
+            </div>
+          </form>
+        )}
+
+        <p className="auth-footer">
+          {mode === 'signup' ? (
+            <>
+              Already have a workspace?{' '}
+              <button
+                type="button"
+                className="btn-link"
+                style={{ minHeight: 'auto', display: 'inline' }}
+                onClick={() => {
+                  clearFeedback();
+                  setMode('signin');
+                }}
+              >
+                Sign in
+              </button>
+            </>
+          ) : (
+            <>
+              Organizing an event?{' '}
+              <button
+                type="button"
+                className="btn-link"
+                style={{ minHeight: 'auto', display: 'inline' }}
+                onClick={() => {
+                  clearFeedback();
+                  setMode('signup');
+                }}
+              >
+                Create a free workspace
+              </button>
+            </>
+          )}
+        </p>
       </main>
     </div>
   );
