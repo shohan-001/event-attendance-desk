@@ -980,6 +980,10 @@ input[type='file'] {
   background: var(--present-bg);
 }
 
+.attendee-row.is-queued {
+  background: var(--warn-bg);
+}
+
 .attendee-left {
   display: flex;
   align-items: center;
@@ -1086,6 +1090,23 @@ input[type='file'] {
   gap: var(--space-1);
   font-variant-numeric: tabular-nums;
   animation: fadeIn 180ms var(--ease-out);
+}
+
+.attendee-status.is-queued {
+  color: var(--warn-text);
+}
+
+.queue-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--warn-border);
+  border-radius: var(--radius-panel);
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-size: var(--text-sm);
 }
 
 .attendee-actions {
