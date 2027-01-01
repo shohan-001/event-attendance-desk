@@ -6,6 +6,7 @@ const schema = a.schema({
     .model({
       name: a.string().required(),
       date: a.date().required(),
+      archived: a.boolean().default(false),
       originalHeaders: a.string().array(),
       attendees: a.hasMany('Attendee', 'eventId'),
     })

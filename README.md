@@ -63,7 +63,8 @@ flowchart TD
 - **Typography & GPU-safe motion**: `IBM Plex Sans` (`400–600`) paired with `JetBrains Mono` (`tabular-nums`) for IDs, timestamps, and counts; `transform: scaleX(...)` progress bars and `prefers-reduced-motion` support across all transitions.
 
 ### Events, Summary & Admin
-- **Events**: Cards with name, date (`Today` first), and `present / total` progress; volunteers with one active event auto-enter Check-in.
+- **Events & Archiving**: Cards with name, date (`Today` first), and `present / total` progress; volunteers with one active event auto-enter Check-in. Admins can archive past events out of the active list (and restore them anytime) without losing records.
+- **Inline Attendee Editing (Admin)**: Search and edit any attendee's name, RSVP, food preference, gender, and admin-only email/phone directly under **Admin -> Attendees** without re-importing, or delete an individual attendee together with their contact record.
 - **Summary**: Headline stat strip (`Present`, `Not arrived`, `Registered`, `Walk-ins`), RSVP, Food preference, and Gender breakdowns with tap-to-filter.
 - **Admin 4-step Import**: `Upload` (`.csv`, `.xlsx` with tab picker, or Google Sheets link with privacy warning) -> `Match` (auto-detected columns including vague attendance headers) -> `Review` (duplicate resolution, skipped total rows, generated IDs) -> `Confirm` (re-import preserves existing check-ins).
 - **Safe Export**: `.csv` / `.xlsx` with original columns plus attendance metadata, neutralising formula cells starting with `=`, `+`, `-`, `@`.
@@ -126,7 +127,7 @@ npm run build          # Production Vite build
 - [x] **QR / Barcode Student ID Scanning** — Scan student IDs with the phone camera directly into check-in.
 - [x] **Offline Check-In Queue** — Queue check-ins in IndexedDB when venue signal drops and replay via conditional writes on reconnect.
 - [ ] **Multi-Session Checkpoints** — Track registration, meals, and workshop sessions on one attendee list.
-- [ ] **Inline Attendee Editing & Event Archiving** — Edit individual records without re-importing and archive past events.
+- [x] **Inline Attendee Editing & Event Archiving** — Edit individual records without re-importing and archive past events.
 - [ ] **Amazon SES Email Delivery** — Move off Cognito's default email sender to verified SES delivery for password resets and invites.
 
 ---

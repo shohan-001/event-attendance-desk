@@ -13,6 +13,7 @@ export interface EventRecord {
   id: string;
   name: string;
   date: string;
+  archived?: boolean | null;
   originalHeaders?: (string | null)[] | null;
   createdAt?: string;
   updatedAt?: string;
